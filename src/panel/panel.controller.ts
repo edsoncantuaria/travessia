@@ -27,6 +27,15 @@ function baseContext(req: RequestWithUser) {
   return { t: textos, user: req.user ?? null, path: req.path, rotuloStatus };
 }
 
+function landingContext() {
+  const pontes = resumoDaFixture().map((p) => ({ ...p, pct: p.lidas === 0 ? 100 : Math.round((p.gravadas / p.lidas) * 100) }));
+  const totais = pontes.reduce(
+    (a, p) => ({ lidas: a.lidas + p.lidas, gravadas: a.gravadas + p.gravadas, rejeitadas: a.rejeitadas + p.rejeitadas, alertas: a.alertas + p.alertas }),
+    { lidas: 0, gravadas: 0, rejeitadas: 0, alertas: 0 },
+  );
+  return { description: textos.landing.descricaoMeta, pontes, totais };
+}
+
 function enrichRun<T extends { id: string; status: string; startedAt: Date | string }>(run: T, index: number) {
   return { ...run, runLabel: `Execução nº ${index}`, statusLabel: rotuloStatus(run.status) };
 }
@@ -67,7 +76,7 @@ export class PanelController {
   @Get("/")
   async home(@Req() req: RequestWithUser, @Res() res: Response) {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
-    if (!user) return res.render("landing");
+    if (!user) return res.render("landing", { ...baseContext(req), ...landingContext() });
     (req as RequestWithUser).user = user;
     const runs = await this.svc.listRuns();
     const latestRaw = runs[0] ?? null;

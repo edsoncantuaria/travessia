@@ -18,7 +18,11 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "prisma:push": "prisma db push",
-    "e2e": "playwright test --config=e2e/playwright.config.ts"
+    "e2e": "playwright test --config=e2e/playwright.config.ts",
+    "format": "eslint . --fix",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "test:e2e": "playwright test --config=e2e/playwright.config.ts --grep-invert @screenshots",
+    "screenshots": "playwright test --config=e2e/playwright.config.ts --grep @screenshots"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.0",

@@ -59,3 +59,11 @@ Observação: antes da correção a carga levava ~74 s e o verify ~23 s (upsert 
 - Achados nas capturas e corrigidos: (1) a primeira política rejeitava linhas por qualidade de dado e as rejeições cascateavam (206 de 891 itens perdidos): agora só 1 linha é rejeitada (item do produto inexistente) e o resto vira alerta; (2) carga de ~74 s caiu para ~0,1 s com lote em transação; (3) a ponte de Vendas aparecia CONFERIDO sem mostrar os 10 alertas de total divergente (a contagem vinha só do momento da carga; agora vem dos alertas abertos) e "1 alertas" ganhou singular.
 - Restam: PostgreSQL não testado; sem leitura de Access protegido por senha, macros, formulários ou anexos; capturas não cobrem a tela de detalhe de tabela e a de auditoria em todos os temas; sem deploy.
 - Nota: 8,9.
+
+## Padronização de vitrine (revisão externa, 2026-12-05)
+- Landing pública em `/` (visitante sem sessão), com a "ponte" por tabela: barras que atravessam uma a uma, contadores que sobem até o valor real, selo CONFERIDO só quando a ponte termina, botão de reproduzir, movimento reduzido mostrando o estado final. Números vêm de `src/landing.ts` e são conferidos por `tests/landing-numbers.test.ts` contra uma carga real (lidas = gravadas + rejeitadas em toda tabela).
+- Tela de login deixou de exibir e-mail e senha de teste; as credenciais ficam só no código de autenticação de demonstração e no teste (checado por `tests/landing-numbers.test.ts` e `e2e/landing.spec.ts`).
+- Houve duas implementações concorrentes da landing (uma commitada por outra sessão, com CSS próprio): mantive a que reutiliza o layout e o tema do painel e removi o CSS e a imagem duplicados.
+- Correção: o botão "Reproduzir" continuava visível com movimento reduzido porque `.btn` sobrescrevia o atributo `hidden`; corrigido e coberto por teste.
+- Gates rodados: ESLint e `tsc` limpos; Vitest 45 testes; Playwright 13 testes (axe com contraste, contraste calculado nos dois temas, 360/768/1440, contadores, reduced-motion, SEO e ativos).
+- Limites que continuam: autenticação é de demonstração (usuários fixos); só SQLite testado; sem Windows nem PostgreSQL; o teste de desempenho (carga em menos de 15 s) depende da máquina e falha sob swap pesado, como observado nesta sessão (carga de 16 a 27 s com 40% de espera de disco), embora passe em máquina livre.
