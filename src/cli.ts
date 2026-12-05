@@ -1,6 +1,5 @@
 import "reflect-metadata";
 import { Command } from "commander";
-import fs from "node:fs";
 import path from "node:path";
 import { inspectAccess } from "./migration/access-reader.js";
 import { buildDefaultPlan, writePlan } from "./migration/plan.js";
@@ -8,31 +7,14 @@ import { extractAccess } from "./migration/extract.js";
 import { loadExtract } from "./migration/load.js";
 import { verifyExtract } from "./migration/verify.js";
 import { disconnectPrisma } from "./migration/db.js";
-
-function ensureEnv(): void {
-  const defaultAbs = path.resolve("data/travessia.sqlite");
-  if (!process.env.DATABASE_URL) {
-    process.env.DATABASE_URL = `file:${defaultAbs}`;
-  } else if (process.env.DATABASE_URL.startsWith("file:")) {
-    const raw = process.env.DATABASE_URL.slice("file:".length);
-    if (!path.isAbsolute(raw)) {
-      // O .env do Prisma usa caminho relativo ao schema (../data/...). Para runtime usamos o padrão absoluto do projeto.
-      process.env.DATABASE_URL = `file:${defaultAbs}`;
-    }
-  }
-  const dbUrl = process.env.DATABASE_URL;
-  if (dbUrl.startsWith("file:")) {
-    const filePath = dbUrl.replace("file:", "");
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  }
-}
+import { ensureDatabaseUrl } from "./migration/env.js";
 
 function printJson(value: unknown): void {
   console.log(JSON.stringify(value, null, 2));
 }
 
 async function main(): Promise<void> {
-  ensureEnv();
+  ensureDatabaseUrl();
   const program = new Command();
   program
     .name("travessia")

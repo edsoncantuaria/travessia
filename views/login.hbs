@@ -1,0 +1,30 @@
+{{> head title=t.auth.titulo}}
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <p class="kicker">Acesso</p>
+      <h1>{{t.auth.titulo}}</h1>
+      <p class="lead">{{t.app.descricao}}</p>
+    </div>
+    {{#if error}}
+    <div class="error-msg" role="alert">{{error}}</div>
+    {{/if}}
+    <form method="post" action="/login">
+      <div class="field">
+        <label for="email">{{t.auth.email}}</label>
+        <input id="email" name="email" type="email" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">{{t.auth.senha}}</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn btn-primary" type="submit">{{t.auth.botao}}</button>
+    </form>
+    <div class="mt-16">
+      <p class="kicker">{{t.auth.demo}}</p>
+      <p class="small muted mono">{{t.auth.demoAdmin}}</p>
+      <p class="small muted mono">{{t.auth.demoLeitura}}</p>
+    </div>
+  </div>
+</div>
+{{> foot}}

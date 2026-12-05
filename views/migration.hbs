@@ -1,0 +1,79 @@
+{{> head title="Migração"}}
+<div class="page-header spread">
+  <div>
+    <p class="kicker">{{t.painel.execucao}}</p>
+    <h1>{{run.sourceFile}}</h1>
+    <p class="lead mono small">{{run.id}} — hash {{shortHash run.sourceHash}}</p>
+  </div>
+  <div class="row">
+    <a class="btn" href="/migrations/{{run.id}}/report">{{t.painel.exportarRelatorio}}</a>
+    <a class="btn" href="/migrations/{{run.id}}/audit">{{t.painel.verAuditoria}}</a>
+  </div>
+</div>
+
+<div class="grid grid-4 mb-16">
+  <div class="stat"><span class="stat-label">{{t.painel.lidas}}</span><span class="stat-value">{{totalRead}}</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.gravadas}}</span><span class="stat-value">{{totalLoaded}}</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.rejeitadas}}</span><span class="stat-value">{{totalRejected}}</span></div>
+  <div class="stat"><span class="stat-label">Status</span><span class="stat-value" style="font-size:18px">{{run.status}}</span></div>
+</div>
+
+<section class="panel mb-16" aria-labelledby="pontes">
+  <div class="panel-header"><h2 id="pontes">{{t.painel.pontes}}</h2></div>
+  <div class="bridges">
+    {{#each run.tableResults}}
+    <div class="bridge" data-testid="bridge-{{sourceTable}}">
+      <div class="bridge-name">TABELA: {{sourceTable}}<small>{{targetTable}}</small></div>
+      <div class="bridge-metrics">
+        <div class="metric"><span class="metric-label">{{../t.painel.lidas}}</span><span class="metric-value">{{rowsRead}}</span></div>
+        <div class="metric"><span class="metric-label">{{../t.painel.gravadas}}</span><span class="metric-value">{{rowsLoaded}}</span></div>
+        <div class="metric"><span class="metric-label">{{../t.painel.rejeitadas}}</span><span class="metric-value {{#if rowsRejected}}bad{{/if}}">{{rowsRejected}}</span></div>
+      </div>
+      <div class="bridge-status">
+        {{#if (eq status "ok")}}<span class="seal seal-conferido">{{../t.painel.conferido}}</span>{{/if}}
+        {{#if (eq status "partial")}}<span class="seal seal-pendente">{{../t.painel.pendente}}</span>{{/if}}
+        {{#if (eq status "error")}}<span class="seal seal-divergente">{{../t.painel.erro}}</span>{{/if}}
+        <div class="mt-8"><a class="btn btn-small" href="/migrations/{{../run.id}}/tables/{{targetTable}}">{{../t.painel.abrir}}</a></div>
+      </div>
+    </div>
+    {{/each}}
+  </div>
+</section>
+
+<div class="grid grid-2 mb-16">
+  <section class="panel" aria-labelledby="rej">
+    <div class="panel-header spread">
+      <h2 id="rej">{{t.painel.rejeicoes}}</h2>
+      <a class="btn btn-small" href="/migrations/{{run.id}}/rejections">{{t.painel.verRejeicoes}}</a>
+    </div>
+    <p class="muted">Linhas rejeitadas ficam fora da carga e podem ser corrigidas com trilha de auditoria.</p>
+    <p class="mt-8"><a class="btn" href="/migrations/{{run.id}}/rejections">{{t.painel.verRejeicoes}}</a></p>
+  </section>
+  <section class="panel" aria-labelledby="divs">
+    <div class="panel-header"><h2 id="divs">{{t.painel.divergencias}}</h2></div>
+    {{#if run.divergences.length}}
+    <ul class="divergence-list">
+      {{#each run.divergences}}
+      <li><span class="mono">{{sourcePk}}</span> — {{detail}}</li>
+      {{/each}}
+    </ul>
+    {{else}}
+    <p class="muted">Nenhuma divergência registrada. Execute a verificação.</p>
+    {{/if}}
+  </section>
+</div>
+
+<section class="panel" aria-labelledby="mes">
+  <div class="panel-header"><h2 id="mes">Total por mês (vendas carregadas)</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Mês</th><th class="num">Total</th></tr></thead>
+      <tbody>
+        {{#each monthly}}
+        <tr><td class="mono">{{month}}</td><td class="num">{{centsBRL totalCents}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{> foot}}

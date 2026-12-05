@@ -1,0 +1,48 @@
+{{> head title=t.painel.trilhaAuditoria}}
+<div class="page-header spread">
+  <div>
+    <p class="kicker"><a href="/migrations/{{run.id}}">{{t.painel.execucao}} {{run.id}}</a></p>
+    <h1>{{t.painel.trilhaAuditoria}}</h1>
+    <p class="lead">Registro somente-inserção de ações da migração e correções.</p>
+  </div>
+  <a class="btn" href="/api/migrations/{{run.id}}/export/audit.csv">Exportar CSV</a>
+</div>
+
+{{#if events.length}}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Quando</th>
+        <th>Responsável</th>
+        <th>Ação</th>
+        <th>Entidade</th>
+        <th>Antes</th>
+        <th>Depois</th>
+        <th>Detalhe</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each events}}
+      <tr>
+        <td class="mono small">{{dateBR createdAt}}</td>
+        <td>{{actor}}</td>
+        <td class="mono small">{{action}}</td>
+        <td class="mono small">{{entityType}} {{entityId}}</td>
+        <td class="mono small">{{beforeJson}}</td>
+        <td class="mono small">{{afterJson}}</td>
+        <td>{{detail}}</td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+</div>
+<div class="pager">
+  {{#if hasPrev}}<a class="btn btn-small" href="/migrations/{{run.id}}/audit?page={{prevPage}}">Anterior</a>{{/if}}
+  <span class="small muted">Página {{page}} de {{totalPages}} ({{total}} eventos)</span>
+  {{#if hasNext}}<a class="btn btn-small" href="/migrations/{{run.id}}/audit?page={{nextPage}}">Próxima</a>{{/if}}
+</div>
+{{else}}
+<div class="empty">{{t.painel.nenhumaAuditoria}}</div>
+{{/if}}
+{{> foot}}

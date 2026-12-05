@@ -1,0 +1,22 @@
+</main>
+<footer class="footer">
+  <div class="footer-inner">
+    <span>{{t.app.nome}} — {{t.app.subtitulo}}</span>
+    <span class="mono">Mercearia Horizonte (demonstração)</span>
+  </div>
+</footer>
+<script>
+(function(){
+  var key = 'travessia-theme';
+  var saved = localStorage.getItem(key);
+  if (saved === 'dark') document.documentElement.setAttribute('data-theme','dark');
+  var btn = document.getElementById('theme-toggle');
+  if (btn) btn.addEventListener('click', function(){
+    var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    if (dark) { document.documentElement.removeAttribute('data-theme'); localStorage.setItem(key,'light'); }
+    else { document.documentElement.setAttribute('data-theme','dark'); localStorage.setItem(key,'dark'); }
+  });
+})();
+</script>
+</body>
+</html>

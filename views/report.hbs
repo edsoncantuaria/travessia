@@ -1,0 +1,73 @@
+{{> head title="Relatório de migração"}}
+<div class="page-header">
+  <p class="kicker">Relatório de migração</p>
+  <h1>{{run.sourceFile}}</h1>
+  <p class="lead mono small">Execução {{run.id}} — SHA-256 {{shortHash run.sourceHash}}</p>
+</div>
+
+<section class="panel mb-16">
+  <div class="panel-header"><h2>Pontes por tabela</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tabela</th><th class="num">Lidas</th><th class="num">Gravadas</th><th class="num">Rejeitadas</th><th>Status</th></tr></thead>
+      <tbody>
+        {{#each run.tableResults}}
+        <tr>
+          <td class="mono">{{sourceTable}}</td>
+          <td class="num">{{rowsRead}}</td>
+          <td class="num">{{rowsLoaded}}</td>
+          <td class="num">{{rowsRejected}}</td>
+          <td>{{status}}</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mb-16">
+  <div class="panel-header"><h2>Verificação</h2></div>
+  {{#if verify}}
+  <ul class="divergence-list">
+    {{#each verify.checks}}
+    <li><span class="mono">{{#if ok}}[OK]{{else}}[!!]{{/if}}</span> {{name}} — {{detail}}</li>
+    {{/each}}
+  </ul>
+  {{else}}
+  <p class="muted">Verificação não disponível.</p>
+  {{/if}}
+</section>
+
+<section class="panel mb-16">
+  <div class="panel-header"><h2>Divergências</h2></div>
+  {{#if run.divergences.length}}
+  <ul class="divergence-list">
+    {{#each run.divergences}}
+    <li><span class="mono">{{sourcePk}}</span> — {{detail}}</li>
+    {{/each}}
+  </ul>
+  {{else}}
+  <p class="muted">Nenhuma divergência registrada.</p>
+  {{/if}}
+</section>
+
+<section class="panel">
+  <div class="panel-header"><h2>Rejeições</h2></div>
+  {{#if rejections.length}}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tabela</th><th class="num">Linha</th><th>PK</th><th>Coluna</th><th>Regra</th><th>Motivo</th><th>Estado</th></tr></thead>
+      <tbody>
+        {{#each rejections}}
+        <tr>
+          <td class="mono">{{sourceTable}}</td><td class="num">{{rowIndex}}</td><td class="mono">{{sourcePk}}</td><td class="mono">{{columnName}}</td><td class="mono">{{ruleCode}}</td><td>{{reason}}</td><td>{{status}}</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted">Sem rejeições.</p>
+  {{/if}}
+</section>
+{{> foot}}

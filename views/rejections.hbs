@@ -1,0 +1,161 @@
+{{> head title=t.painel.rejeicoes}}
+<div class="page-header spread">
+  <div>
+    <p class="kicker"><a href="/migrations/{{run.id}}">{{t.painel.execucao}} {{run.id}}</a></p>
+    <h1>{{t.painel.rejeicoes}}</h1>
+    <p class="lead">Linhas que não entraram na carga. Cada rejeição traz motivo, coluna e valor original.</p>
+  </div>
+  <div class="row">
+    <a class="btn" href="/api/migrations/{{run.id}}/export/rejections.csv">Exportar CSV</a>
+  </div>
+</div>
+
+<form class="panel mb-16" method="get" action="/migrations/{{run.id}}/rejections">
+  <div class="form-row">
+    <div class="field">
+      <label for="tableName">Tabela</label>
+      <input id="tableName" name="tableName" type="text" value="{{tableName}}" placeholder="Ex.: Clientes">
+    </div>
+    <div class="field">
+      <label for="status">Estado</label>
+      <input id="status" name="status" type="text" value="{{status}}" placeholder="pendente / corrigida">
+    </div>
+    <div class="field">
+      <label for="q">Busca</label>
+      <input id="q" name="q" type="search" value="{{q}}" placeholder="Motivo, valor, PK">
+    </div>
+    <div class="field" style="flex:0 0 auto">
+      <button class="btn" type="submit">Filtrar</button>
+    </div>
+  </div>
+</form>
+
+{{#if rejections.length}}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Tabela</th>
+        <th class="num">Linha</th>
+        <th>PK origem</th>
+        <th>Coluna</th>
+        <th>Regra</th>
+        <th>Motivo</th>
+        <th>Valor original</th>
+        <th>Estado</th>
+        <th>Ação</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each rejections}}
+      <tr data-testid="rejection-row-{{id}}">
+        <td class="mono">{{sourceTable}}</td>
+        <td class="num">{{rowIndex}}</td>
+        <td class="mono">{{sourcePk}}</td>
+        <td class="mono">{{columnName}}</td>
+        <td class="mono">{{ruleCode}}</td>
+        <td>{{reason}}</td>
+        <td class="mono">{{rawValue}}</td>
+        <td>
+          {{#if (eq status "pendente")}}<span class="seal seal-pendente">{{../t.painel.pendente}}</span>{{/if}}
+          {{#if (eq status "corrigida")}}<span class="seal seal-conferido">{{../t.painel.corrigida}}</span>{{/if}}
+        </td>
+        <td>
+          {{#if (eq status "pendente")}}
+          <button class="btn btn-small" type="button" data-correct="{{id}}" data-field="{{columnName}}" data-value="{{rawValue}}" data-table="{{sourceTable}}" data-pk="{{sourcePk}}">Corrigir</button>
+          {{else}}
+          <span class="muted small">—</span>
+          {{/if}}
+        </td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+</div>
+<div class="pager">
+  {{#if hasPrev}}<a class="btn btn-small" href="/migrations/{{run.id}}/rejections?page={{prevPage}}&tableName={{tableName}}&status={{status}}&q={{q}}">Anterior</a>{{/if}}
+  <span class="small muted">Página {{page}} de {{totalPages}} ({{total}} rejeições)</span>
+  {{#if hasNext}}<a class="btn btn-small" href="/migrations/{{run.id}}/rejections?page={{nextPage}}&tableName={{tableName}}&status={{status}}&q={{q}}">Próxima</a>{{/if}}
+</div>
+{{else}}
+<div class="empty">{{t.painel.nenhumaRejeicao}}</div>
+{{/if}}
+
+<dialog id="correct-dialog" class="modal-dialog" style="padding:0; border:1px solid var(--ink); max-width:640px; width:calc(100% - 32px);">
+  <form id="correct-form" method="dialog" style="margin:0">
+    <div class="modal-head">
+      <h2 style="font-size:16px; margin:0;">{{t.painel.corrigirRejeicao}}</h2>
+      <button class="btn btn-small" type="button" id="correct-close">Fechar</button>
+    </div>
+    <div class="modal-body">
+      <p class="small muted" id="correct-context"></p>
+      <div id="correct-msg" class="mt-8"></div>
+      <input type="hidden" id="correct-id">
+      <div class="field">
+        <label for="correct-field">{{t.painel.campo}}</label>
+        <input id="correct-field" type="text" readonly>
+      </div>
+      <div class="field">
+        <label for="correct-value">{{t.painel.novoValor}}</label>
+        <input id="correct-value" type="text">
+      </div>
+      <div class="field">
+        <label for="correct-reason">{{t.painel.motivoCorrecao}}</label>
+        <textarea id="correct-reason" required></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" id="correct-cancel">{{t.painel.cancelar}}</button>
+      <button class="btn btn-primary" type="submit" id="correct-submit">{{t.painel.salvarCorrecao}}</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+(function(){
+  var dialog = document.getElementById('correct-dialog');
+  var form = document.getElementById('correct-form');
+  var msg = document.getElementById('correct-msg');
+  var closeBtn = document.getElementById('correct-close');
+  var cancelBtn = document.getElementById('correct-cancel');
+  function closeDialog(){ if (dialog && dialog.close) dialog.close(); }
+  if (closeBtn) closeBtn.addEventListener('click', closeDialog);
+  if (cancelBtn) cancelBtn.addEventListener('click', closeDialog);
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest('[data-correct]');
+    if (!btn) return;
+    document.getElementById('correct-id').value = btn.getAttribute('data-correct');
+    document.getElementById('correct-field').value = btn.getAttribute('data-field') || '';
+    document.getElementById('correct-value').value = btn.getAttribute('data-value') || '';
+    document.getElementById('correct-reason').value = '';
+    document.getElementById('correct-context').textContent = 'Tabela ' + (btn.getAttribute('data-table')||'') + ' / PK ' + (btn.getAttribute('data-pk')||'') + ' / rejeição #' + btn.getAttribute('data-correct');
+    msg.innerHTML = '';
+    if (dialog && dialog.showModal) dialog.showModal();
+  });
+  if (form) form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    var id = document.getElementById('correct-id').value;
+    var field = document.getElementById('correct-field').value;
+    var value = document.getElementById('correct-value').value;
+    var reason = document.getElementById('correct-reason').value;
+    msg.innerHTML = '<p class="small muted">Aplicando correção...</p>';
+    try {
+      var res = await fetch('/api/migrations/{{run.id}}/rejections/' + id + '/correct', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fieldName: field, newValue: value, reason: reason })
+      });
+      var data = await res.json();
+      if (res.ok && data.ok) {
+        msg.innerHTML = '<div class="notice" role="status">{{t.painel.correcaoAplicada}}</div>';
+        setTimeout(function(){ window.location.reload(); }, 800);
+      } else {
+        msg.innerHTML = '<div class="error-msg" role="alert">' + (data.message || data.error || '{{t.painel.correcaoFalhou}}') + '</div>';
+      }
+    } catch (err) {
+      msg.innerHTML = '<div class="error-msg" role="alert">Erro de rede ao aplicar correção.</div>';
+    }
+  });
+})();
+</script>
+{{> foot}}

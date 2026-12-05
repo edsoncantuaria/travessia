@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} — {{t.app.nome}}</title>
+  <meta name="description" content="{{t.app.descricao}}">
+  <meta property="og:title" content="{{title}} — {{t.app.nome}}">
+  <meta property="og:description" content="{{t.app.descricao}}">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="/img/og.svg">
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/">
+      <img class="brand-mark logo-light" src="/img/logo.svg" alt="" width="40" height="40">
+      <img class="brand-mark logo-dark" src="/img/logo-dark.svg" alt="" width="40" height="40">
+      <span>
+        <span class="brand-name">{{t.app.nome}}</span>
+        <span class="brand-sub">{{t.app.subtitulo}}</span>
+      </span>
+    </a>
+    <div class="row">
+      {{#if user}}
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="/" {{#if (eq path "/")}}aria-current="page"{{/if}}>{{t.nav.painel}}</a>
+      </nav>
+      <span class="nav-user">{{user.name}} ({{user.role}})</span>
+      <form class="inline-form" method="post" action="/logout">
+        <button class="btn btn-small" type="submit">{{t.nav.sair}}</button>
+      </form>
+      {{/if}}
+      <button class="btn btn-small" type="button" id="theme-toggle" aria-label="Alternar tema">Tema</button>
+    </div>
+  </div>
+</header>
+<main id="conteudo" class="page">

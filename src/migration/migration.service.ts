@@ -1,0 +1,144 @@
+import { Injectable } from "@nestjs/common";
+import fs from "node:fs";
+import path from "node:path";
+import { getPrisma } from "./db.js";
+import { extractAccess } from "./extract.js";
+import { loadExtract } from "./load.js";
+import { verifyExtract } from "./verify.js";
+import { applyCorrection } from "./correct.js";
+import { inspectAccess } from "./access-reader.js";
+
+@Injectable()
+export class MigrationService {
+  private prisma() {
+    return getPrisma();
+  }
+
+  async listRuns() {
+    return this.prisma().migrationRun.findMany({
+      orderBy: { startedAt: "desc" },
+      include: { tableResults: { orderBy: { tableName: "asc" } }, _count: { select: { rejections: true, auditEvents: true, divergences: true } } },
+    });
+  }
+
+  async getRun(id: string) {
+    return this.prisma().migrationRun.findUnique({
+      where: { id },
+      include: { tableResults: { orderBy: { tableName: "asc" } }, divergences: { orderBy: { id: "asc" } } },
+    });
+  }
+
+  async createMigration(sourcePath: string, actor: string) {
+    const abs = path.resolve(sourcePath);
+    if (!fs.existsSync(abs)) {
+      throw new Error(`Arquivo não encontrado: ${abs}`);
+    }
+    const outDir = path.resolve("data/extracts", path.basename(abs, path.extname(abs)));
+    fs.mkdirSync(outDir, { recursive: true });
+    extractAccess({ filePath: abs, outDir });
+    const summary = await loadExtract({ extractDir: outDir, actor });
+    const report = await verifyExtract(outDir, summary.migrationRunId);
+    return { summary, report, extractDir: outDir };
+  }
+
+  async getTables(runId: string) {
+    const run = await this.getRun(runId);
+    if (!run) return null;
+    return run.tableResults;
+  }
+
+  async getTableRows(runId: string, tableName: string, page: number, pageSize: number, q?: string) {
+    const p = this.prisma();
+    const skip = (page - 1) * pageSize;
+    const take = pageSize;
+    const contains = q?.trim() ? q.trim() : undefined;
+
+    switch (tableName) {
+      case "fornecedores": {
+        const where = { migrationRunId: runId, ...(contains ? { OR: [{ nome: { contains } }, { cnpj: { contains } }, { cidade: { contains } }] } : {}) };
+        const [total, rows] = await Promise.all([p.fornecedor.count({ where }), p.fornecedor.findMany({ where, skip, take, orderBy: { idOrigem: "asc" } })]);
+        return { total, rows };
+      }
+      case "produtos": {
+        const where = { migrationRunId: runId, ...(contains ? { OR: [{ codigo: { contains } }, { descricao: { contains } }] } : {}) };
+        const [total, rows] = await Promise.all([p.produto.count({ where }), p.produto.findMany({ where, skip, take, orderBy: { idOrigem: "asc" } })]);
+        return { total, rows };
+      }
+      case "clientes": {
+        const where = { migrationRunId: runId, ...(contains ? { OR: [{ nome: { contains } }, { cpf: { contains } }, { bairro: { contains } }] } : {}) };
+        const [total, rows] = await Promise.all([p.cliente.count({ where }), p.cliente.findMany({ where, skip, take, orderBy: { idOrigem: "asc" } })]);
+        return { total, rows };
+      }
+      case "vendas": {
+        const where = { migrationRunId: runId, ...(contains ? { OR: [{ formaPagamento: { contains } }] } : {}) };
+        const [total, rows] = await Promise.all([p.venda.count({ where }), p.venda.findMany({ where, skip, take, orderBy: { idOrigem: "asc" } })]);
+        return { total, rows };
+      }
+      case "itens_venda": {
+        const where = { migrationRunId: runId };
+        const [total, rows] = await Promise.all([p.itemVenda.count({ where }), p.itemVenda.findMany({ where, skip, take, orderBy: { idOrigem: "asc" } })]);
+        return { total, rows };
+      }
+      default:
+        return { total: 0, rows: [] };
+    }
+  }
+
+  async getRejections(runId: string, filters: { tableName?: string; status?: string; ruleCode?: string; q?: string; page: number; pageSize: number }) {
+    const where = {
+      migrationRunId: runId,
+      ...(filters.tableName ? { sourceTable: filters.tableName } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.ruleCode ? { ruleCode: filters.ruleCode } : {}),
+      ...(filters.q ? { OR: [{ reason: { contains: filters.q } }, { rawValue: { contains: filters.q } }, { sourcePk: { contains: filters.q } }] } : {}),
+    };
+    const [total, rows] = await Promise.all([
+      this.prisma().rejection.count({ where }),
+      this.prisma().rejection.findMany({ where, orderBy: [{ sourceTable: "asc" }, { rowIndex: "asc" }], skip: (filters.page - 1) * filters.pageSize, take: filters.pageSize, include: { corrections: { orderBy: { createdAt: "asc" } } } }),
+    ]);
+    return { total, rows };
+  }
+
+  async getRejection(id: number) {
+    return this.prisma().rejection.findUnique({ where: { id }, include: { corrections: { orderBy: { createdAt: "asc" } }, migrationRun: true } });
+  }
+
+  async correctRejection(input: { rejectionId: number; fieldName: string; newValue: string; reason: string; actor: string }) {
+    return applyCorrection(input);
+  }
+
+  async listAudit(runId: string, page: number, pageSize: number) {
+    const where = { migrationRunId: runId };
+    const [total, rows] = await Promise.all([
+      this.prisma().auditEvent.count({ where }),
+      this.prisma().auditEvent.findMany({ where, orderBy: { createdAt: "asc" }, skip: (page - 1) * pageSize, take: pageSize }),
+    ]);
+    return { total, rows };
+  }
+
+  async getVerifyReport(runId: string) {
+    const run = await this.prisma().migrationRun.findUnique({ where: { id: runId } });
+    if (!run) return null;
+    // Find extract dir by convention
+    const extractDir = path.resolve("data/extracts", path.basename(run.sourceFile, path.extname(run.sourceFile)));
+    if (!fs.existsSync(path.join(extractDir, "manifest.json"))) {
+      return { ok: false, checks: [{ name: "extrato", ok: false, detail: `Extrato não encontrado em ${extractDir}` }], divergences: [] };
+    }
+    return verifyExtract(extractDir, runId);
+  }
+
+  async getMonthlyTotals(runId: string) {
+    const rows = await this.prisma().venda.findMany({ where: { migrationRunId: runId }, select: { dataVenda: true, totalCents: true } });
+    const byMonth = new Map<string, number>();
+    for (const r of rows) {
+      const d = r.dataVenda;
+      const month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      byMonth.set(month, (byMonth.get(month) ?? 0) + r.totalCents);
+    }
+    return Array.from(byMonth.entries()).sort(([a],[b]) => a.localeCompare(b)).map(([month, totalCents]) => ({ month, totalCents }));
+  }
+
+  inspectSource(sourcePath: string) {
+    return inspectAccess(path.resolve(sourcePath));
+  }
+}

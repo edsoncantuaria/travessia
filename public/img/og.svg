@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <rect width="1200" height="630" fill="#EDEEE8"/>
+  <rect x="60" y="60" width="1080" height="510" fill="none" stroke="#BFC2B6" stroke-width="2"/>
+  <rect x="90" y="90" width="160" height="160" fill="none" stroke="#1A1917" stroke-width="2"/>
+  <path d="M110 200 C140 150, 200 150, 230 200" fill="none" stroke="#1A1917" stroke-width="2"/>
+  <line x1="130" y1="180" x2="130" y2="210" stroke="#1A1917" stroke-width="1.5"/>
+  <line x1="170" y1="165" x2="170" y2="210" stroke="#1A1917" stroke-width="1.5"/>
+  <line x1="210" y1="180" x2="210" y2="210" stroke="#1A1917" stroke-width="1.5"/>
+  <line x1="100" y1="210" x2="240" y2="210" stroke="#1A1917" stroke-width="2"/>
+  <path d="M100 224 C120 218, 132 228, 150 224 C168 218, 184 228, 200 224 C216 220, 228 226, 240 224" fill="none" stroke="#2E5A44" stroke-width="1.5"/>
+  <text x="290" y="155" font-family="monospace" font-size="72" fill="#1A1917" letter-spacing="6">TRAVESSIA</text>
+  <text x="290" y="205" font-family="sans-serif" font-size="30" fill="#524F48">Migração de Access para sistema web</text>
+  <text x="290" y="260" font-family="sans-serif" font-size="24" fill="#524F48">Extração, validação, carga e conferência com trilha de auditoria.</text>
+  <line x1="90" y1="420" x2="1110" y2="420" stroke="#BFC2B6" stroke-width="1"/>
+  <text x="90" y="470" font-family="monospace" font-size="20" fill="#2E5A44" letter-spacing="3">CONFERIDO</text>
+  <text x="320" y="470" font-family="monospace" font-size="20" fill="#A93A1F" letter-spacing="3">DIVERGENTE</text>
+  <text x="570" y="470" font-family="monospace" font-size="20" fill="#8A6414" letter-spacing="3">PENDENTE</text>
+  <text x="90" y="540" font-family="monospace" font-size="18" fill="#524F48">Mercearia Horizonte — demonstração</text>
+</svg>
