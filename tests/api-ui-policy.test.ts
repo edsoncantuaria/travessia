@@ -10,14 +10,15 @@ import cookieParser from "cookie-parser";
 import { AppModule } from "../src/app.module.js";
 import { extractAccess } from "../src/migration/extract.js";
 import { loadExtract } from "../src/migration/load.js";
-import { applyAlertCorrection } from "../src/migration/correct.js";
 import { getPrisma, disconnectPrisma, resetPrismaForTests } from "../src/migration/db.js";
 import { fixturePath, makeTempDir, projectRoot } from "./helpers.js";
 import { textos } from "../src/textos.js";
 
+const handlebarsOf = (h: unknown) => (h as { handlebars: typeof import("handlebars") }).handlebars;
+
 describe("API (auth, papéis, paginação, filtros, auditoria)", () => {
   let app: INestApplication;
-  let server: any;
+  let server: Parameters<typeof request>[0];
   const tmp = makeTempDir("api");
   const extractDir = path.join(tmp, "extract");
   const dbDir = makeTempDir("api-db");
@@ -127,7 +128,7 @@ describe("API (auth, papéis, paginação, filtros, auditoria)", () => {
       .get(`/api/migrations/${runId}/audit?page=1&pageSize=200`)
       .set("Cookie", adminCookie);
     expect(res.status).toBe(200);
-    const actions = res.body.rows.map((r: any) => r.action);
+    const actions = res.body.rows.map((r: { action: string }) => r.action);
     expect(actions).toContain("CORRECAO_ALERTA_APLICADA");
   });
 
@@ -167,15 +168,15 @@ describe("Telas renderizadas sem inglês de interface/estado", () => {
 
   it("templates renderizados não mostram inglês de interface/estado", async () => {
     // registra helpers mínimos
-    hbs.registerHelper("eq", (a: any, b: any) => a === b);
-    hbs.registerHelper("gt", (a: any, b: any) => Number(a) > Number(b));
-    hbs.registerHelper("add1", (a: any) => Number(a) + 1);
-    hbs.registerHelper("shortHash", (v: any) => { const s = String(v ?? ""); const c = s.startsWith("run_") ? s.slice(4) : s; return c.slice(0, 10); });
-    hbs.registerHelper("centsBRL", (v: any) => `R$ ${(Number(v)/100).toFixed(2).replace('.', ',')}`);
-    hbs.registerHelper("dateBR", (v: any) => String(v ?? ""));
-    hbs.registerHelper("json", (v: any) => JSON.stringify(v));
-    hbs.registerHelper("or", (...args: any[]) => args.slice(0, -1).some(Boolean));
-    hbs.registerHelper("statusLabel", (v: any) => {
+    hbs.registerHelper("eq", (a: unknown, b: unknown) => a === b);
+    hbs.registerHelper("gt", (a: unknown, b: unknown) => Number(a) > Number(b));
+    hbs.registerHelper("add1", (a: unknown) => Number(a) + 1);
+    hbs.registerHelper("shortHash", (v: unknown) => { const s = String(v ?? ""); const c = s.startsWith("run_") ? s.slice(4) : s; return c.slice(0, 10); });
+    hbs.registerHelper("centsBRL", (v: unknown) => `R$ ${(Number(v)/100).toFixed(2).replace('.', ',')}`);
+    hbs.registerHelper("dateBR", (v: unknown) => String(v ?? ""));
+    hbs.registerHelper("json", (v: unknown) => JSON.stringify(v));
+    hbs.registerHelper("or", (...args: unknown[]) => args.slice(0, -1).some(Boolean));
+    hbs.registerHelper("statusLabel", (v: unknown) => {
       const map: Record<string,string> = { completed: "Concluída", running: "Em andamento", failed: "Falhou", ok: "CONFERIDO", partial: "PENDENTE", error: "DIVERGENTE", pendente: "PENDENTE", corrigida: "CORRIGIDA", aberto: "ABERTO", resolvido: "RESOLVIDO" };
       return map[String(v ?? "")] ?? String(v ?? "");
     });
@@ -184,12 +185,12 @@ describe("Telas renderizadas sem inglês de interface/estado", () => {
     const partialsDir = path.join(viewsDir, "partials");
     for (const f of fs.readdirSync(partialsDir)) {
       if (f.endsWith(".hbs")) {
-        hbs.handlebars.registerPartial(f.replace(/\.hbs$/, ""), fs.readFileSync(path.join(partialsDir, f), "utf8"));
+        handlebarsOf(hbs).registerPartial(f.replace(/\.hbs$/, ""), fs.readFileSync(path.join(partialsDir, f), "utf8"));
       }
     }
 
     const template = (name: string) => fs.readFileSync(path.join(viewsDir, name), "utf8");
-    const compile = (name: string) => hbs.handlebars.compile(template(name));
+    const compile = (name: string) => handlebarsOf(hbs).compile(template(name));
 
     const fakeRun = {
       id: "run_abcdef1234567890abcd", runLabel: "Execução nº 1", status: "completed", statusLabel: "Concluída",

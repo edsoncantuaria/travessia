@@ -102,6 +102,7 @@ export const textos = {
     voltar: "Voltar",
     alertasAbertos: "alertas abertos",
     alertasLabel: "alertas",
+    alertaLabel: "alerta",
     linhasNaOrigem: "linhas na origem",
     linhasNoDestino: "linhas no destino",
     linhasRejeitadas: "linhas rejeitadas",

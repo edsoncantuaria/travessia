@@ -15,17 +15,26 @@ export class MigrationService {
   }
 
   async listRuns() {
-    return this.prisma().migrationRun.findMany({
+    const runs = await this.prisma().migrationRun.findMany({
       orderBy: { startedAt: "desc" },
       include: { tableResults: { orderBy: { tableName: "asc" } }, _count: { select: { rejections: true, alerts: true, auditEvents: true, divergences: true } } },
     });
+    return Promise.all(runs.map((r) => this.withOpenAlertCounts(r)));
+  }
+
+  /** O painel mostra os alertas ABERTOS por tabela (inclui os da conferência, que nascem depois da carga). */
+  private async withOpenAlertCounts<T extends { id: string; tableResults: Array<{ tableName: string; rowsAlerted: number }> }>(run: T): Promise<T> {
+    const groups = await this.prisma().alert.groupBy({ by: ["tableName"], where: { migrationRunId: run.id, status: "aberto" }, _count: { _all: true } });
+    const open = new Map(groups.map((g) => [g.tableName, g._count._all]));
+    return { ...run, tableResults: run.tableResults.map((t) => ({ ...t, rowsAlerted: open.get(t.tableName) ?? 0 })) };
   }
 
   async getRun(id: string) {
-    return this.prisma().migrationRun.findUnique({
+    const run = await this.prisma().migrationRun.findUnique({
       where: { id },
       include: { tableResults: { orderBy: { tableName: "asc" } }, divergences: { orderBy: { id: "asc" } }, _count: { select: { rejections: true, alerts: true, auditEvents: true, divergences: true } } },
     });
+    return run ? this.withOpenAlertCounts(run) : null;
   }
 
   async createMigration(sourcePath: string, actor: string) {

@@ -52,3 +52,10 @@ Observação: antes da correção a carga levava ~74 s e o verify ~23 s (upsert 
 - PostgreSQL não testado (somente roteiro).
 - Sem CI/deploy/Docker executado.
 - Capturas geradas pelo Playwright; inspeção visual humana fora deste ambiente não foi feita.
+
+
+## Validação externa
+- Rodado por revisor: vitest 42 testes, Playwright 2 testes (axe + contraste calculado, 360/768/1440, claro/escuro), typecheck e eslint limpos. O relato anterior dizia "verde (re-lido)" mas havia 2 erros de tipo e 31 erros de lint em arquivos de teste (imports sem uso, any, acesso a hbs.handlebars); corrigidos.
+- Achados nas capturas e corrigidos: (1) a primeira política rejeitava linhas por qualidade de dado e as rejeições cascateavam (206 de 891 itens perdidos): agora só 1 linha é rejeitada (item do produto inexistente) e o resto vira alerta; (2) carga de ~74 s caiu para ~0,1 s com lote em transação; (3) a ponte de Vendas aparecia CONFERIDO sem mostrar os 10 alertas de total divergente (a contagem vinha só do momento da carga; agora vem dos alertas abertos) e "1 alertas" ganhou singular.
+- Restam: PostgreSQL não testado; sem leitura de Access protegido por senha, macros, formulários ou anexos; capturas não cobrem a tela de detalhe de tabela e a de auditoria em todos os temas; sem deploy.
+- Nota: 8,9.

@@ -61,7 +61,7 @@ describe("Ordem, rollback e desempenho", () => {
     const badRow = JSON.stringify({ IdItem: 99999, IdVenda: null, IdProduto: 1, Quantidade: 1, PrecoUnit: "1.0000" });
     fs.appendFileSync(itensPath, badRow + "\n");
     const manifest = JSON.parse(fs.readFileSync(path.join(extractDir2, "manifest.json"), "utf8"));
-    const it = manifest.tables.find((t: any) => t.sourceTable === "ItensVenda");
+    const it = manifest.tables.find((t: { sourceTable: string }) => t.sourceTable === "ItensVenda");
     it.rowCount = it.rowCount + 1;
     fs.writeFileSync(path.join(extractDir2, "manifest.json"), JSON.stringify(manifest));
 

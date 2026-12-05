@@ -1,20 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
-import { execSync } from "node:child_process";
-import hbs from "hbs";
+import { describe, it, expect } from "vitest";
 import { buildDefaultPlan } from "../src/migration/plan.js";
 import { validateTable } from "../src/migration/validate.js";
 import { readTableRows } from "../src/migration/access-reader.js";
 import { currencyStringToCents, lineTotalCents } from "../src/migration/money.js";
 import { isValidCpf, isValidCnpj } from "../src/migration/cpf-cnpj.js";
-import { extractAccess } from "../src/migration/extract.js";
-import { loadExtract } from "../src/migration/load.js";
-import { applyAlertCorrection } from "../src/migration/correct.js";
-import { getPrisma, disconnectPrisma, resetPrismaForTests } from "../src/migration/db.js";
-import { fixturePath, makeTempDir, projectRoot } from "./helpers.js";
-import { textos } from "../src/textos.js";
+import { fixturePath } from "./helpers.js";
 
 function sourceKeys() {
   const plan = buildDefaultPlan(fixturePath);

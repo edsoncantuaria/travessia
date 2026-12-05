@@ -33,7 +33,7 @@
         {{#if (eq status "ok")}}<span class="seal seal-conferido">{{../t.painel.conferido}}</span>{{/if}}
         {{#if (eq status "partial")}}<span class="seal seal-pendente">{{../t.painel.pendente}}</span>{{/if}}
         {{#if (eq status "error")}}<span class="seal seal-divergente">{{../t.painel.divergente}}</span>{{/if}}
-        {{#if rowsAlerted}}<div class="small muted mt-8">{{rowsAlerted}} {{../t.painel.alertasLabel}}</div>{{/if}}
+        {{#if rowsAlerted}}<div class="small muted mt-8">{{rowsAlerted}} {{#if (eq rowsAlerted 1)}}{{../t.painel.alertaLabel}}{{else}}{{../t.painel.alertasLabel}}{{/if}}</div>{{/if}}
         <div class="mt-8"><a class="btn btn-small" href="/migrations/{{../run.id}}/tables/{{targetTable}}">{{../t.painel.abrir}}</a></div>
       </div>
     </div>
