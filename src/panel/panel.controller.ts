@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { AuthService } from "../auth/auth.service.js";
 import type { RequestWithUser } from "../auth/auth.guard.js";
 import { MigrationService } from "../migration/migration.service.js";
+import { resumoDaFixture } from "../landing.js";
 import { textos, rotuloStatus } from "../textos.js";
 
 function parseIntOr(value: string | undefined, fallback: number): number {
@@ -66,7 +67,7 @@ export class PanelController {
   @Get("/")
   async home(@Req() req: RequestWithUser, @Res() res: Response) {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
-    if (!user) return res.redirect("/login");
+    if (!user) return res.render("landing");
     (req as RequestWithUser).user = user;
     const runs = await this.svc.listRuns();
     const latestRaw = runs[0] ?? null;

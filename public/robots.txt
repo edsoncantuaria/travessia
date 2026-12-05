@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /migrations/
+Disallow: /api/
+Sitemap: /sitemap.xml

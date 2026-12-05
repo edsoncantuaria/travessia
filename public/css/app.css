@@ -228,3 +228,53 @@ tr:last-child td { border-bottom: 0; }
 .logo-dark { display: none; }
 [data-theme="dark"] .logo-light { display: none; }
 [data-theme="dark"] .logo-dark { display: block; }
+
+/* ===== Landing (prefixo lp-) ===== */
+.lp { max-width: 1180px; margin: 0 auto; padding: 0 16px 48px; }
+.lp-hero { padding: 48px 0 24px; }
+.lp-title { font-size: clamp(2.2rem, 6vw, 4rem); line-height: 1.02; letter-spacing: -0.03em; font-weight: 600; margin: 8px 0 16px; max-width: 16ch; }
+.lp-lede { color: var(--ink-secondary); font-size: 1.1rem; line-height: 1.55; max-width: 62ch; margin: 0 0 8px; }
+.lp-cta { margin: 20px 0 12px; gap: 12px; flex-wrap: wrap; }
+.lp-river { border: 1px solid var(--hairline); background: var(--surface); margin: 24px 0; }
+.lp-river-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; padding: 16px; border-bottom: 1px solid var(--hairline); background: var(--panel); flex-wrap: wrap; }
+.lp-h2 { font-size: 1.5rem; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.01em; }
+.lp-h3 { font-size: 1.05rem; font-weight: 600; margin: 8px 0 6px; }
+.lp-river-text { margin: 0; max-width: 64ch; }
+.lp-banks { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--hairline); font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-secondary); flex-wrap: wrap; }
+.lp-bridges { list-style: none; margin: 0; padding: 0; }
+.lp-bridge { display: grid; grid-template-columns: 200px 1fr auto auto; gap: 16px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--hairline); }
+.lp-bridge-name { font-size: 0.8rem; letter-spacing: 0.06em; }
+.lp-span { position: relative; height: 12px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); background: repeating-linear-gradient(90deg, transparent 0 11px, var(--hairline) 11px 12px); }
+.lp-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--pct, 100) * 1%); background: var(--conferido); }
+.js .lp-fill { width: 0; transition: width 0.7s steps(24, end); }
+.js .lp-bridge.is-run .lp-fill, .js .lp-bridge.is-done .lp-fill { width: calc(var(--pct, 100) * 1%); }
+.lp-counts { display: flex; gap: 20px; margin: 0; }
+.lp-counts dt { font-family: var(--mono); font-size: 0.65rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-secondary); }
+.lp-counts dd { margin: 2px 0 0; font-size: 1.05rem; min-width: 3ch; font-variant-numeric: tabular-nums; }
+.lp-rej { color: var(--divergente); }
+.lp-seal { font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; border: 1px solid var(--conferido); color: var(--conferido); padding: 3px 8px; justify-self: end; }
+.js .lp-seal { opacity: 0; transform: scale(1.25) rotate(-3deg); }
+.js .lp-bridge.is-done .lp-seal { opacity: 1; transform: none; animation: lp-stamp 0.3s ease-out; }
+@keyframes lp-stamp { from { opacity: 0; transform: scale(1.25) rotate(-3deg); } to { opacity: 1; transform: none; } }
+.lp-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding: 20px 16px; }
+.lp-big { font-size: clamp(1.8rem, 4vw, 2.6rem); margin: 0; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.lp-totals p.small { margin: 6px 0 0; color: var(--ink-secondary); max-width: 26ch; }
+.lp-how, .lp-policy, .lp-limits { padding: 24px 0; }
+.lp-steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.lp-steps li { border: 1px solid var(--hairline); background: var(--surface); padding: 16px; }
+.lp-step-n { font-size: 0.8rem; border: 1px solid var(--ink); padding: 1px 6px; }
+.lp-limits ul { margin: 12px 0 0; padding-left: 18px; color: var(--ink-secondary); line-height: 1.8; }
+.js .lp-reveal { opacity: 0; transform: translateY(10px); transition: opacity 0.5s ease, transform 0.5s ease; }
+.js .lp-reveal.is-in { opacity: 1; transform: none; }
+@media (max-width: 900px) {
+  .lp-bridge { grid-template-columns: 1fr; gap: 10px; }
+  .lp-seal { justify-self: start; }
+  .lp-totals, .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) { .lp-totals, .lp-steps { grid-template-columns: 1fr; } .lp-counts { flex-wrap: wrap; gap: 12px 20px; } }
+@media (prefers-reduced-motion: reduce) {
+  .js .lp-reveal { opacity: 1; transform: none; transition: none; }
+  .js .lp-fill { transition: none; }
+  .js .lp-seal { opacity: 1; transform: none; }
+  .js .lp-bridge.is-done .lp-seal { animation: none; }
+}

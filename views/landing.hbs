@@ -1,0 +1,67 @@
+{{> head title=t.landing.titulo canonical="/"}}
+<div class="lp">
+  <section class="lp-hero" aria-labelledby="lp-titulo">
+    <p class="kicker">{{t.landing.eyebrow}}</p>
+    <h1 id="lp-titulo" class="lp-title">{{t.landing.h1a}}<br>{{t.landing.h1b}}</h1>
+    <p class="lp-lede">{{t.landing.lede}}</p>
+    <div class="row lp-cta">
+      <a class="btn btn-primary" href="/login">{{t.landing.cta}}</a>
+      <a class="btn" href="#como">{{t.landing.ctaSecundario}}</a>
+    </div>
+    <p class="small muted">{{t.landing.aviso}}</p>
+  </section>
+
+  <section class="lp-river" aria-labelledby="lp-pontes" data-lp-river>
+    <div class="lp-river-head">
+      <div>
+        <h2 id="lp-pontes" class="lp-h2">{{t.landing.pontesTitulo}}</h2>
+        <p class="muted lp-river-text">{{t.landing.pontesTexto}}</p>
+      </div>
+      <button type="button" class="btn btn-small" data-lp-replay>{{t.landing.reproduzir}}</button>
+    </div>
+    <div class="lp-banks" aria-hidden="true"><span class="mono">{{t.landing.origem}} · mercearia-horizonte.accdb</span><span class="mono">{{t.landing.destino}} · sistema web</span></div>
+    <ol class="lp-bridges">
+      {{#each pontes}}
+      <li class="lp-bridge" style="--i: {{@index}}" data-lp-bridge>
+        <span class="lp-bridge-name mono">TABELA: {{tabela}}</span>
+        <div class="lp-span" aria-hidden="true"><div class="lp-fill" data-lp-fill style="--pct: {{pct}}"></div></div>
+        <dl class="lp-counts">
+          <div><dt>{{../t.landing.lidas}}</dt><dd class="mono" data-lp-n="{{lidas}}">{{lidas}}</dd></div>
+          <div><dt>{{../t.landing.gravadas}}</dt><dd class="mono" data-lp-n="{{gravadas}}">{{gravadas}}</dd></div>
+          <div><dt>{{../t.landing.rejeitadas}}</dt><dd class="mono lp-rej" data-lp-n="{{rejeitadas}}">{{rejeitadas}}</dd></div>
+          <div><dt>{{../t.landing.alertas}}</dt><dd class="mono" data-lp-n="{{alertas}}">{{alertas}}</dd></div>
+        </dl>
+        <span class="lp-seal" data-lp-seal>{{../t.landing.conferido}}</span>
+      </li>
+      {{/each}}
+    </ol>
+    <div class="lp-totals">
+      <div><p class="lp-big mono" data-lp-total="{{totais.lidas}}">{{totais.lidas}}</p><p class="small">{{t.landing.totalLidas}}</p></div>
+      <div><p class="lp-big mono" data-lp-total="{{totais.gravadas}}">{{totais.gravadas}}</p><p class="small">{{t.landing.totalGravadas}}</p></div>
+      <div><p class="lp-big mono" data-lp-total="{{totais.rejeitadas}}">{{totais.rejeitadas}}</p><p class="small">{{t.landing.totalRejeitadas}}</p></div>
+      <div><p class="lp-big mono" data-lp-total="{{totais.alertas}}">{{totais.alertas}}</p><p class="small">{{t.landing.totalAlertas}}</p></div>
+    </div>
+  </section>
+
+  <section id="como" class="lp-how lp-reveal" aria-labelledby="lp-como">
+    <h2 id="lp-como" class="lp-h2">{{t.landing.comoTitulo}}</h2>
+    <ol class="lp-steps">
+      {{#each t.landing.passos}}
+      <li><span class="mono lp-step-n">{{n}}</span><h3 class="lp-h3">{{nome}}</h3><p class="muted">{{texto}}</p></li>
+      {{/each}}
+    </ol>
+  </section>
+
+  <section class="lp-policy lp-reveal" aria-labelledby="lp-politica">
+    <h2 id="lp-politica" class="lp-h2">{{t.landing.politicaTitulo}}</h2>
+    <p class="lp-lede">{{t.landing.politicaTexto}}</p>
+  </section>
+
+  <section class="lp-limits lp-reveal" aria-labelledby="lp-limites">
+    <h2 id="lp-limites" class="lp-h2">{{t.landing.limitesTitulo}}</h2>
+    <ul>{{#each t.landing.limites}}<li>{{this}}</li>{{/each}}</ul>
+    <div class="row lp-cta"><a class="btn btn-primary" href="/login">{{t.landing.cta}}</a></div>
+  </section>
+</div>
+<script src="/js/landing.js" defer></script>
+{{> foot}}
