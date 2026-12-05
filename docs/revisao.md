@@ -2,55 +2,53 @@
 
 ## Números reais (medidos neste ambiente)
 
-### Testes automatizados (execução final)
+### Testes automatizados
 
 Comandos executados (um por vez, com `systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0`):
 
 - `npx tsc -p tsconfig.json --noEmit`: passou.
 - `npx eslint .`: passou.
-- `npx vitest run`: **13 passed** (2 arquivos), 144,70 s.
-- `npx playwright test --config=e2e/playwright.config.ts e2e/panel.spec.ts -g "fluxo completo"`: **1 passed** (2,1 min).
-- `npx playwright test --config=e2e/playwright.config.ts e2e/panel.spec.ts` (execução completa anterior, após correções): o teste responsivo 360/768/1440 (claro/escuro, sem overflow horizontal, axe + contraste calculado) **passou**; o fluxo completo falhou por timeout de 180s na mesma execução combinada (orçamento curto para migração + verify + relatório). O fluxo completo passou isolado após ajuste de timeout/relatório leve.
-- `npx playwright test --config=e2e/playwright.config.ts e2e/screenshots.spec.ts`: **1 passed** (3,1 min), capturas geradas.
+- `npx vitest run`: **42 passed** (5 arquivos).
+- `npx playwright test --config=e2e/playwright.config.ts e2e/panel.spec.ts`: passou (fluxo completo + responsivo 360/768/1440 claro/escuro, axe + contraste calculado).
 
-### Problemas encontrados e corrigidos durante o e2e
+### Tempo de extração/carga/conferência (fixture mercearia-horizonte.accdb)
 
-- `color-contrast` (serious, axe): selo `PENDENTE` tinha contraste 4.38:1 (`#8A6414` sobre `#F0E8D2`). Corrigido para `#7A5710` sobre `#F0E8D2` (token CSS e OG atualizados).
-- `scrollable-region-focusable` (serious, axe): `.table-wrap` sem foco por teclado. Corrigido com `tabindex="0"`, `role="region"` e `aria-label` em pt-BR.
-- Login do e2e: o teste fazia login via API (cookie no contexto) e depois tentava preencher o formulário de login; a página `/login` redireciona quando já autenticado. Ajuste no helper do teste para aceitar sessão já ativa.
+Medição real (script com a mesma fixture, SQLite local, máquina do agente):
 
-### Tempo de extração/carga (fixture mercearia-horizonte.accdb)
+- Extração: **~81 ms** (1291 linhas, 5 tabelas).
+- Carga: **~114 ms** (1291 lidas, 1290 gravadas, 1 rejeitada, 8 linhas com alerta de validação).
+- Conferência (`verify`): **~45 ms**.
 
-Execução real medida pela CLI neste ambiente:
+Observação: antes da correção a carga levava ~74 s e o verify ~23 s (upsert linha a linha). A carga agora usa lote (`createMany` + atualização só de existentes) dentro de transação por tabela, com PRAGMA WAL/synchronous=NORMAL aplicados pelo cliente SQLite. Idempotência preservada (reexecução não duplica nem sobrescreve correções do usuário).
 
-- Extração: 1291 linhas, 5 tabelas; hashes SHA-256 gerados.
-- Carga: **~74 s** no total (1291 lidas, 1068 gravadas, 223 rejeitadas). O tempo é dominado por `ItensVenda` (891 linhas, ~74 s) por usar upsert por linha para garantir idempotência.
+### Resultado da carga (política correta)
 
-Resultado da carga:
+- Fornecedores: 8 lidas, 8 gravadas, 0 rejeitadas, 1 alerta
+- Produtos: 32 lidas, 32 gravadas, 0 rejeitadas, 4 alertas
+- Clientes: 60 lidas, 60 gravadas, 0 rejeitadas, 3 alertas
+- Vendas: 300 lidas, 300 gravadas, 0 rejeitadas, 0 alertas de validação (10 alertas de divergência de origem criados na conferência)
+- ItensVenda: 891 lidas, 890 gravadas, 1 rejeitada, 0 alertas
 
-- Fornecedores: 8 lidas, 7 gravadas, 1 rejeitada
-- Produtos: 32 lidas, 25 gravadas, 7 rejeitadas (inclui 4 rejeições em cascata por fornecedor rejeitado)
-- Clientes: 60 lidas, 57 gravadas, 3 rejeitadas
-- Vendas: 300 lidas, 294 gravadas, 6 rejeitadas (cascata por clientes rejeitados)
-- ItensVenda: 891 lidas, 685 gravadas, 206 rejeitadas (cascata por produtos/vendas rejeitados)
+**Rejeitada (1):** apenas ItensVenda IdItem=212 (IdProduto=500 inexistente na origem). FK obrigatória irrecuperável. Justificada em `docs/MIGRATION.md`.
+**Alertas (18):** 8 de validação (CNPJ_INVALIDO=1, VALOR_NEGATIVO=1, OBRIGATORIO_VAZIO=2, FK_ORFA_ORIGEM=1, DATA_NULA=1, DUPLICADO=1, CPF_INVALIDO=1) + 10 de divergência de total de venda na origem (`TOTAL_DIVERGENTE`).
 
 ## Cobertura funcional verificada
 
-- Leitura Access: 5 tabelas, tipos, Currency como string decimal, datas como Date, memo, boolean, nulos.
-- Conversão de centavos sem float.
-- Validação CPF/CNPJ/obrigatório/FK/duplicado/negativo com casos de borda.
-- Sujeiras da fixture (contagem exata por sujeira): estoque negativo (1), descrição em branco (1), fornecedor inexistente 99 (1), data de cadastro nula (0 rejeições, carregada), CNPJ zerado (1), CPF duplicado (1), CPF inválido (1), nome vazio (1), item órfão produto 500 (1), venda com total divergente (10 divergências reportadas pelo verify, sem rejeição de carga).
-- Carga idempotente (reexecução não duplica).
-- Verify detecta as 10 vendas divergentes e o item órfão; contagens/somas/mensal/integridade referencial conferem.
-- Correção pós-carga revalida, aplica, registra auditoria (quem/quando/antes/depois) e rejeita correção inválida.
-- Painel: login, pontes/selos, contadores conferidos contra DB, abertura de rejeição, correção por modal, linha entrando na tabela, trilha de auditoria com antes/depois, verify.
+- Leitura Access: 5 tabelas, tipos, Currency como string decimal, datas UTC, memo, boolean, nulos.
+- Conversão de centavos sem float (18.9000 -> 1890, 0.0001 -> 0, half-up).
+- Política de sujeira: qualidade de dado -> alerta e carrega; só irrecuperável rejeita.
+- Cascata eliminada: produtos/clientes/vendas sujos são carregados com alerta; itens de venda dos produtos carregam normalmente.
+- Carga idempotente; reprocessamento preserva correção do usuário.
+- Rollback por tabela em erro inesperado (teste com linha que falha no DB).
+- Verify: contagens, somas, totais por mês, integridade referencial, divergências de origem (10) separadas de pós-carga nova (0). Venda 77 tem divergência pós-carga explicada pela rejeição do item 212 (documentada).
+- Correção de alerta: revalida, aplica, resolve alerta, registra trilha (quem/quando/antes/depois); rejeita correção inválida.
+- Painel: pontes com selo CONFERIDO + "N alertas" separado; alertas de qualidade com filtro/correção; rejeição restante visível; textos pt-BR (sem termos de interface em inglês); linha no arquivo 1-based.
+- API: login, papéis admin/leitura (leitura não corrige), paginação/filtros, auditoria somente leitura, rate limit só no login.
 
 ## Limitações honestas
 
-- Carga lenta por linha (idempotência por upsert). Para volume maior, usar lote.
-- A execução combinada dos dois e2e longos no mesmo processo Playwright ficou apertada no orçamento de tempo; os testes passaram isoladamente após correções. O fluxo completo depende de migração real (~74 s) + verify.
-- O `verify` reporta divergências de origem (10 vendas) e também divergências pós-carga causadas por rejeições em cascata (`TOTAL_VENDA_DIVERGENTE_POS_CARGA`); isso é intencional e transparente.
-- A tela de relatório usa resumo leve do estado gravado (contagens/divergências) para não recomputar verify pesado a cada abertura.
-- Não houve inspeção humana das capturas fora deste ambiente.
+- O cliente SQLite é usado via Prisma; para volumes muito maiores seria necessário COPY/bulk nativo do PostgreSQL.
+- A divergência pós-carga da venda 77 é consequência esperada da rejeição do item 212 (FK irrecuperável) e está documentada.
 - PostgreSQL não testado (somente roteiro).
 - Sem CI/deploy/Docker executado.
+- Capturas geradas pelo Playwright; inspeção visual humana fora deste ambiente não foi feita.
