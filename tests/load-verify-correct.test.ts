@@ -4,7 +4,7 @@ import path from "node:path";
 import { extractAccess } from "../src/migration/extract.js";
 import { loadExtract } from "../src/migration/load.js";
 import { verifyExtract } from "../src/migration/verify.js";
-import { applyCorrection } from "../src/migration/correct.js";
+import { applyAlertCorrection } from "../src/migration/correct.js";
 import { getPrisma, disconnectPrisma, resetPrismaForTests } from "../src/migration/db.js";
 import { fixturePath, makeTempDir, projectRoot } from "./helpers.js";
 
@@ -17,7 +17,7 @@ describe("Extração, carga, verificação e correção", () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = `file:${dbPath}?socket_timeout=120&connection_limit=1`;
     const { execSync } = await import("node:child_process");
-    execSync("npx prisma db push --skip-generate", {
+    execSync("npx prisma db push --skip-generate --accept-data-loss", {
       cwd: projectRoot,
       stdio: "pipe",
       env: { ...process.env, DATABASE_URL: `file:${dbPath}?socket_timeout=120&connection_limit=1` },
@@ -61,82 +61,98 @@ describe("Extração, carga, verificação e correção", () => {
     expect(fakeHash).not.toBe(r1.manifest.source.sha256);
   });
 
-  it("carrega, registra rejeições por sujeira e é idempotente", async () => {
+  it("carrega com política de alertas: só rejeita irrepresentável e é idempotente", async () => {
     const r = await loadExtract({ extractDir: extractDir, actor: "teste" });
     expect(r.status).toBe("completed");
     expect(r.totalRead).toBe(1291);
 
     const prisma = getPrisma();
-    // contagens base
-    expect(await prisma.fornecedor.count()).toBe(7);
-    expect(await prisma.produto.count()).toBe(25);
-    expect(await prisma.cliente.count()).toBe(57);
-    expect(await prisma.venda.count()).toBe(294);
-    expect(await prisma.itemVenda.count()).toBe(685);
+    // contagens base: sujeiras de qualidade são carregadas
+    expect(await prisma.fornecedor.count()).toBe(8);
+    expect(await prisma.produto.count()).toBe(32);
+    expect(await prisma.cliente.count()).toBe(60);
+    expect(await prisma.venda.count()).toBe(300);
+    expect(await prisma.itemVenda.count()).toBe(890);
 
-    // rejeições por sujeira (EXATAS)
+    // rejeições: APENAS item de venda com produto inexistente na origem (IdProduto=500)
     const rejs = await prisma.rejection.findMany({ where: { migrationRunId: r.migrationRunId } });
+    expect(rejs).toHaveLength(1);
+    expect(rejs[0].sourceTable).toBe("ItensVenda");
+    expect(rejs[0].sourcePk).toBe("212");
+    expect(rejs[0].columnName).toBe("IdProduto");
+    expect(rejs[0].ruleCode).toBe("FK_ORFA_ORIGEM");
+    expect(rejs[0].rawValue).toBe("500");
+    expect(rejs[0].reason).toContain("500");
 
-    const estoqueNeg = rejs.filter((x) => x.sourceTable === "Produtos" && x.columnName === "Estoque" && x.ruleCode === "VALOR_NEGATIVO");
-    expect(estoqueNeg).toHaveLength(1);
-    expect(estoqueNeg[0].sourcePk).toBe("4");
-    expect(estoqueNeg[0].reason).toContain("-4");
+    // alertas por sujeira (contagem exata por código)
+    const alerts = await prisma.alert.findMany({ where: { migrationRunId: r.migrationRunId } });
+    const byCode = (code: string) => alerts.filter((a) => a.code === code);
+    expect(byCode("CNPJ_INVALIDO")).toHaveLength(1);
+    expect(byCode("VALOR_NEGATIVO")).toHaveLength(1);
+    expect(byCode("OBRIGATORIO_VAZIO")).toHaveLength(2); // produto desc vazia + cliente nome vazio
+    expect(byCode("FK_ORFA_ORIGEM")).toHaveLength(1); // produto fornecedor 99 (nulificado)
+    expect(byCode("DATA_NULA")).toHaveLength(1);
+    expect(byCode("DUPLICADO")).toHaveLength(1);
+    expect(byCode("CPF_INVALIDO")).toHaveLength(1);
 
-    const descVazia = rejs.filter((x) => x.sourceTable === "Produtos" && x.columnName === "Descricao" && x.ruleCode === "OBRIGATORIO");
-    expect(descVazia).toHaveLength(1);
-    expect(descVazia[0].sourcePk).toBe("10");
+    // checagens pontuais dos alertas
+    const cnpj = byCode("CNPJ_INVALIDO")[0];
+    expect(cnpj.sourceTable).toBe("Fornecedores");
+    expect(cnpj.sourcePk).toBe("7");
 
-    const fornInexistente = rejs.filter((x) => x.sourceTable === "Produtos" && x.columnName === "IdFornecedor" && x.ruleCode === "FK_ORFA" && x.sourcePk === "12");
-    expect(fornInexistente).toHaveLength(1);
-    expect(fornInexistente[0].rawValue).toBe("99");
-    expect(fornInexistente[0].reason).toContain("99");
+    const estNeg = byCode("VALOR_NEGATIVO")[0];
+    expect(estNeg.sourceTable).toBe("Produtos");
+    expect(estNeg.sourcePk).toBe("4");
+    expect(estNeg.message).toContain("-4");
 
-    // data cadastro nula: ACEITA (sem rejeição) - política documentada
-    const dataNula = rejs.filter((x) => x.sourceTable === "Produtos" && x.sourcePk === "8");
-    expect(dataNula).toHaveLength(0);
+    const forn99 = byCode("FK_ORFA_ORIGEM")[0];
+    expect(forn99.sourceTable).toBe("Produtos");
+    expect(forn99.sourcePk).toBe("12");
+    expect(forn99.rawValue).toBe("99");
+    const p12 = await prisma.produto.findUnique({ where: { idOrigem: 12 } });
+    expect(p12).toBeTruthy();
+    expect(p12?.idFornecedor).toBeNull(); // nulificado, carregado
+
+    const dataNula = byCode("DATA_NULA")[0];
+    expect(dataNula.sourceTable).toBe("Produtos");
+    expect(dataNula.sourcePk).toBe("8");
     const p8 = await prisma.produto.findUnique({ where: { idOrigem: 8 } });
-    expect(p8).toBeTruthy();
     expect(p8?.dataCadastro).toBeNull();
 
-    const cnpjZerado = rejs.filter((x) => x.sourceTable === "Fornecedores" && x.columnName === "CNPJ" && x.ruleCode === "CNPJ_INVALIDO");
-    expect(cnpjZerado).toHaveLength(1);
-    expect(cnpjZerado[0].sourcePk).toBe("7");
-    expect(cnpjZerado[0].reason).toContain("00.000.000/0000-00");
+    const cpfDup = byCode("DUPLICADO")[0];
+    expect(cpfDup.sourceTable).toBe("Clientes");
+    expect(cpfDup.sourcePk).toBe("12");
+    expect(await prisma.cliente.findUnique({ where: { idOrigem: 12 } })).toBeTruthy();
 
-    const cpfDup = rejs.filter((x) => x.sourceTable === "Clientes" && x.columnName === "CPF" && x.ruleCode === "DUPLICADO");
-    expect(cpfDup).toHaveLength(1);
-    expect(cpfDup[0].sourcePk).toBe("12");
+    const cpfInv = byCode("CPF_INVALIDO")[0];
+    expect(cpfInv.sourceTable).toBe("Clientes");
+    expect(cpfInv.sourcePk).toBe("21");
 
-    const cpfInvalido = rejs.filter((x) => x.sourceTable === "Clientes" && x.columnName === "CPF" && x.ruleCode === "CPF_INVALIDO");
-    expect(cpfInvalido).toHaveLength(1);
-    expect(cpfInvalido[0].sourcePk).toBe("21");
+    const nomeVazio = alerts.find((a) => a.code === "OBRIGATORIO_VAZIO" && a.sourceTable === "Clientes");
+    expect(nomeVazio?.sourcePk).toBe("31");
 
-    const nomeVazio = rejs.filter((x) => x.sourceTable === "Clientes" && x.columnName === "Nome" && x.ruleCode === "OBRIGATORIO");
-    expect(nomeVazio).toHaveLength(1);
-    expect(nomeVazio[0].sourcePk).toBe("31");
+    // venda 150 foi carregada (divergência vira alerta no verify)
+    expect(await prisma.venda.findUnique({ where: { idOrigem: 150 } })).toBeTruthy();
 
-    const itemOrfao = rejs.filter((x) => x.sourceTable === "ItensVenda" && x.columnName === "IdProduto" && x.ruleCode === "FK_ORFA" && x.sourcePk === "212");
-    expect(itemOrfao).toHaveLength(1);
-    expect(itemOrfao[0].reason).toContain("500");
-
-    // venda divergente: NÃO é rejeição de carga; é divergência reportada pelo verify
-    const venda150Rej = rejs.filter((x) => x.sourceTable === "Vendas" && x.sourcePk === "150");
-    expect(venda150Rej).toHaveLength(0);
+    // total de alertas de validação (sem os de divergência de venda, que o verify cria)
+    const validationAlerts = alerts.filter((a) => a.code !== "TOTAL_DIVERGENTE");
+    expect(validationAlerts).toHaveLength(8);
 
     // idempotência: rodar de novo não duplica
     const r2 = await loadExtract({ extractDir: extractDir, actor: "teste" });
     expect(r2.totalLoaded).toBe(r.totalLoaded);
-    expect(await prisma.fornecedor.count()).toBe(7);
-    expect(await prisma.produto.count()).toBe(25);
-    expect(await prisma.cliente.count()).toBe(57);
-    expect(await prisma.venda.count()).toBe(294);
-    expect(await prisma.itemVenda.count()).toBe(685);
-    // rejeições não duplicam (mesma run idempotente)
+    expect(await prisma.fornecedor.count()).toBe(8);
+    expect(await prisma.produto.count()).toBe(32);
+    expect(await prisma.cliente.count()).toBe(60);
+    expect(await prisma.venda.count()).toBe(300);
+    expect(await prisma.itemVenda.count()).toBe(890);
     const rejs2 = await prisma.rejection.findMany({ where: { migrationRunId: r.migrationRunId } });
     expect(rejs2.length).toBe(rejs.length);
+    const alerts2 = await prisma.alert.findMany({ where: { migrationRunId: r.migrationRunId } });
+    expect(alerts2.length).toBe(alerts.length);
   });
 
-  it("verify detecta venda divergente e item órfão; confere totais corretos", async () => {
+  it("verify confere contagens/somas e separa divergências de origem vs pós-carga", async () => {
     resetPrismaForTests();
     const report = await verifyExtract(extractDir);
     // contagens batem
@@ -157,33 +173,45 @@ describe("Extração, carga, verificação e correção", () => {
     const ref = report.checks.find((c) => c.name === "integridade_referencial");
     expect(ref?.ok).toBe(true);
 
-    // divergências de venda (origem): as 10 vendas com total divergente
+    // divergências de origem: as 10 vendas (inclui 150)
     const sourceDivs = report.divergences.filter((d) => d.kind === "TOTAL_VENDA_DIVERGENTE");
     expect(sourceDivs).toHaveLength(10);
     const divPks = sourceDivs.map((d) => d.sourcePk).sort((a,b)=>Number(a)-Number(b));
-    expect(divPks).toContain("150");
     expect(divPks).toEqual(["17","79","85","150","152","226","237","246","266","280"]);
 
-    // item órfão detectado como rejeição (não carregado) e integridade ok
+    // pós-carga: ZERO divergências novas (carga não introduziu erro).
+    // A venda 77 fica divergente pós-carga apenas porque o item 212 (produto 500, inexistente na origem)
+    // foi rejeitado por ser irrecuperável — consequência esperada e documentada, não bug de carga.
+    const postDivs = report.divergences.filter((d) => d.kind === "TOTAL_VENDA_DIVERGENTE_POS_CARGA");
+    expect(postDivs.every((d) => d.sourcePk === "77")).toBe(true);
+    expect(postDivs).toHaveLength(1);
+    const postCheck = report.checks.find((c) => c.name === "vendas:total_confere_itens_destino");
+    expect(postCheck?.ok).toBe(true);
+
+    // item órfão segue como rejeição (não carregado)
     const prisma = getPrisma();
-    const orfao = await prisma.rejection.findFirst({ where: { sourceTable: "ItensVenda", sourcePk: "212", ruleCode: "FK_ORFA" } });
+    const orfao = await prisma.rejection.findFirst({ where: { sourceTable: "ItensVenda", sourcePk: "212", ruleCode: "FK_ORFA_ORIGEM" } });
     expect(orfao).toBeTruthy();
 
-    // verify geral falha por causa das divergências (sinalização honesta)
-    expect(report.ok).toBe(false);
+    // alertas de divergência de venda criados
+    const saleAlerts = await prisma.alert.findMany({ where: { code: "TOTAL_DIVERGENTE" } });
+    expect(saleAlerts).toHaveLength(10);
+
+    // verify geral OK (sem divergência nova pós-carga; origem é alerta)
+    expect(report.ok).toBe(true);
   });
 
-  it("correção pós-carga: corrige CPF inválido, reprocessa, registra auditoria", async () => {
+  it("correção de alerta: corrige CPF inválido, revalida, aplica e mantém trilha", async () => {
     resetPrismaForTests();
     const prisma = getPrisma();
-    const rej = await prisma.rejection.findFirst({
-      where: { sourceTable: "Clientes", sourcePk: "21", ruleCode: "CPF_INVALIDO", status: "pendente" },
+    const alert = await prisma.alert.findFirst({
+      where: { sourceTable: "Clientes", sourcePk: "21", code: "CPF_INVALIDO", status: "aberto" },
     });
-    expect(rej).toBeTruthy();
+    expect(alert).toBeTruthy();
 
     // correção com valor ainda inválido => rejeitada
-    const bad = await applyCorrection({
-      rejectionId: rej!.id,
+    const bad = await applyAlertCorrection({
+      alertId: alert!.id,
       fieldName: "CPF",
       newValue: "111.111.111-11",
       reason: "tentativa inválida",
@@ -193,8 +221,8 @@ describe("Extração, carga, verificação e correção", () => {
     expect(bad.status).toBe("rejeitada");
 
     // correção válida
-    const ok = await applyCorrection({
-      rejectionId: rej!.id,
+    const ok = await applyAlertCorrection({
+      alertId: alert!.id,
       fieldName: "CPF",
       newValue: "529.982.247-25",
       reason: "CPF corrigido com documento do cliente",
@@ -203,14 +231,14 @@ describe("Extração, carga, verificação e correção", () => {
     expect(ok.ok).toBe(true);
     expect(ok.status).toBe("corrigida");
 
-    const updated = await prisma.rejection.findUnique({ where: { id: rej!.id } });
-    expect(updated?.status).toBe("corrigida");
+    const updated = await prisma.alert.findUnique({ where: { id: alert!.id } });
+    expect(updated?.status).toBe("resolvido");
 
     const cliente = await prisma.cliente.findUnique({ where: { idOrigem: 21 } });
     expect(cliente).toBeTruthy();
     expect(cliente?.cpf).toBe("529.982.247-25");
 
-    const corrections = await prisma.correction.findMany({ where: { rejectionId: rej!.id }, orderBy: { id: "asc" } });
+    const corrections = await prisma.alertCorrection.findMany({ where: { alertId: alert!.id }, orderBy: { id: "asc" } });
     expect(corrections.length).toBe(2);
     expect(corrections[0].result).toBe("rejeitada");
     expect(corrections[1].result).toBe("aplicada");
@@ -218,9 +246,9 @@ describe("Extração, carga, verificação e correção", () => {
     expect(corrections[1].oldValue).toContain("123.456.789-00");
     expect(corrections[1].newValue).toContain("529.982.247-25");
 
-    const audits = await prisma.auditEvent.findMany({ where: { entityType: "rejection", entityId: String(rej!.id) }, orderBy: { id: "asc" } });
+    const audits = await prisma.auditEvent.findMany({ where: { entityType: "alert", entityId: String(alert!.id) }, orderBy: { id: "asc" } });
     expect(audits.length).toBeGreaterThanOrEqual(2);
-    expect(audits.some((a) => a.action === "CORRECAO_APLICADA")).toBe(true);
-    expect(audits.some((a) => a.action === "CORRECAO_REJEITADA")).toBe(true);
+    expect(audits.some((a) => a.action === "CORRECAO_ALERTA_APLICADA")).toBe(true);
+    expect(audits.some((a) => a.action === "CORRECAO_ALERTA_REJEITADA")).toBe(true);
   });
 });

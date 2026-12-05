@@ -50,7 +50,6 @@ async function assertContrast(page: Page, label: string) {
     }
     function effectiveBg(el: Element): {r:number;g:number;b:number;a:number} {
       let cur: Element | null = el;
-      // walk up to find non-transparent background
       let bg = {r:255,g:255,b:255,a:1};
       const chain: Element[] = [];
       while (cur) { chain.push(cur); cur = cur.parentElement; }
@@ -84,7 +83,6 @@ async function assertContrast(page: Page, label: string) {
       const fg = parse(style.color);
       if (!fg) continue;
       const bg = effectiveBg(el);
-      // skip if foreground is transparent
       if (fg.a < 0.1) continue;
       const fgComp = composite(fg, bg);
       const r = ratio(fgComp, bg);
@@ -111,7 +109,6 @@ async function login(page: Page) {
 }
 
 async function migrateViaApi(page: Page, baseURL: string) {
-  // login via API for cookie
   const loginRes = await page.request.post(`${baseURL}/api/auth/login`, { data: { email: "admin@travessia.local", password: "travessia123" } });
   expect(loginRes.ok(), "login API deve funcionar").toBeTruthy();
   const migRes = await page.request.post(`${baseURL}/api/migrations`, { data: { sourcePath: fixturePath } });
@@ -120,7 +117,7 @@ async function migrateViaApi(page: Page, baseURL: string) {
   return json as { summary: { migrationRunId: string; totalRead: number; totalLoaded: number; totalRejected: number }; report: { ok: boolean; divergences: Array<{ sourcePk: string }> } };
 }
 
-test("fluxo completo: migrar, conferir pontes, corrigir rejeição, ver trilha e verify", async ({ browser, baseURL }) => {
+test("fluxo completo: migrar, conferir pontes/alertas, corrigir alerta, ver trilha e conferir", async ({ browser, baseURL }) => {
   test.setTimeout(240_000);
   await ensureShots();
 
@@ -130,35 +127,57 @@ test("fluxo completo: migrar, conferir pontes, corrigir rejeição, ver trilha e
   // migra via API
   const mig = await migrateViaApi(page, baseURL!);
   expect(mig.summary.totalRead).toBe(1291);
-  expect(mig.summary.totalLoaded).toBe(1068);
-  expect(mig.summary.totalRejected).toBe(223);
+  expect(mig.summary.totalLoaded).toBe(1290);
+  expect(mig.summary.totalRejected).toBe(1);
 
   // login no painel
   await login(page);
   await expect(page.getByTestId("total-read")).toHaveText("1291");
-  await expect(page.getByTestId("total-loaded")).toHaveText("1068");
-  await expect(page.getByTestId("total-rejected")).toHaveText("223");
+  await expect(page.getByTestId("total-loaded")).toHaveText("1290");
+  await expect(page.getByTestId("total-rejected")).toHaveText("1");
   await expect(page.getByTestId("bridge-Clientes")).toBeVisible();
 
-  // pontes conferem contadores
+  // pontes conferem contadores (sujeiras viram alertas, não rejeições em cascata)
   await expect(page.getByTestId("lidas-Clientes")).toHaveText("60");
-  await expect(page.getByTestId("gravadas-Clientes")).toHaveText("57");
-  await expect(page.getByTestId("rejeitadas-Clientes")).toHaveText("3");
+  await expect(page.getByTestId("gravadas-Clientes")).toHaveText("60");
+  await expect(page.getByTestId("rejeitadas-Clientes")).toHaveText("0");
   await expect(page.getByTestId("lidas-Fornecedores")).toHaveText("8");
-  await expect(page.getByTestId("gravadas-Fornecedores")).toHaveText("7");
-  await expect(page.getByTestId("rejeitadas-Fornecedores")).toHaveText("1");
+  await expect(page.getByTestId("gravadas-Fornecedores")).toHaveText("8");
+  await expect(page.getByTestId("rejeitadas-Fornecedores")).toHaveText("0");
+  await expect(page.getByTestId("lidas-Produtos")).toHaveText("32");
+  await expect(page.getByTestId("gravadas-Produtos")).toHaveText("32");
+  await expect(page.getByTestId("rejeitadas-Produtos")).toHaveText("0");
+  await expect(page.getByTestId("lidas-Vendas")).toHaveText("300");
+  await expect(page.getByTestId("gravadas-Vendas")).toHaveText("300");
+  await expect(page.getByTestId("rejeitadas-Vendas")).toHaveText("0");
+  await expect(page.getByTestId("lidas-ItensVenda")).toHaveText("891");
+  await expect(page.getByTestId("gravadas-ItensVenda")).toHaveText("890");
+  await expect(page.getByTestId("rejeitadas-ItensVenda")).toHaveText("1");
+
+  // selos CONFERIDO aparecem mesmo com alertas abertos
+  await expect(page.getByTestId("selo-Clientes")).toHaveText("CONFERIDO");
+  await expect(page.getByTestId("selo-Fornecedores")).toHaveText("CONFERIDO");
+  await expect(page.getByTestId("selo-Produtos")).toHaveText("CONFERIDO");
+  await expect(page.getByTestId("selo-Vendas")).toHaveText("CONFERIDO");
 
   await shot(page, "painel-resumo-1440-claro.png");
   await runAxe(page, "resumo 1440 claro");
   await assertContrast(page, "resumo 1440 claro");
   await expectNoHorizontalOverflow(page, "resumo 1440 claro");
 
-  // abre rejeições
+  // abre rejeições - só o item órfão real
   await page.goto(`/migrations/${mig.summary.migrationRunId}/rejections`);
   await expect(page.getByRole("heading", { name: "Rejeições" })).toBeVisible();
-  await expect(page.getByText("CPF inválido: 123.456.789-00")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "500", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "IdProduto", exact: true })).toBeVisible();
 
-  // corrige CPF inválido
+  // abre alertas - sujeiras de qualidade carregadas
+  await page.goto(`/migrations/${mig.summary.migrationRunId}/alerts`);
+  await expect(page.getByRole("heading", { name: "Alertas de qualidade" })).toBeVisible();
+  await expect(page.getByText("CPF inválido: 123.456.789-00")).toBeVisible();
+  await shot(page, "painel-alertas-1440-claro.png");
+
+  // corrige CPF inválido (alerta)
   const row = page.locator("tr", { hasText: "123.456.789-00" });
   await row.getByRole("button", { name: "Corrigir" }).click();
   const dialog = page.locator("#correct-dialog");
@@ -167,28 +186,27 @@ test("fluxo completo: migrar, conferir pontes, corrigir rejeição, ver trilha e
   await page.locator("#correct-reason").fill("CPF corrigido com documento do cliente");
   await page.getByRole("button", { name: "Aplicar correção" }).click();
   await expect(page.getByRole("status")).toContainText("Correção aplicada com sucesso.");
-  await page.waitForURL(/\/rejections/);
+  await page.waitForURL(/\/alerts/);
 
-  // rejeição corrigida some do estado pendente / aparece corrigida
-  await expect(page.locator("tr", { hasText: "529.982.247-25" })).toHaveCount(0);
-  await page.goto(`/migrations/${mig.summary.migrationRunId}/rejections?status=corrigida`);
+  // alerta resolvido
+  await page.goto(`/migrations/${mig.summary.migrationRunId}/alerts?status=resolvido`);
   await expect(page.locator("tr", { hasText: "123.456.789-00" })).toBeVisible();
-  await expect(page.locator("tr", { hasText: "CORRIGIDA" }).first()).toBeVisible();
+  await expect(page.locator("tr", { hasText: "RESOLVIDO" }).first()).toBeVisible();
 
-  // verifica linha entrou na tabela clientes
+  // verifica linha entrou/foi atualizada na tabela clientes
   await page.goto(`/migrations/${mig.summary.migrationRunId}/tables/clientes?q=Fabio`);
   await expect(page.getByText("529.982.247-25")).toBeVisible();
 
   // trilha registra quem/quando/antes/depois
   await page.goto(`/migrations/${mig.summary.migrationRunId}/audit`);
   await expect(page.getByRole("heading", { name: "Trilha de auditoria" })).toBeVisible();
-  await expect(page.getByText("CORRECAO_APLICADA")).toBeVisible();
+  await expect(page.getByText("CORRECAO_ALERTA_APLICADA")).toBeVisible();
   await expect(page.getByText("admin@travessia.local").first()).toBeVisible();
   await expect(page.getByText("123.456.789-00").first()).toBeVisible();
   await expect(page.getByText("529.982.247-25").first()).toBeVisible();
   await shot(page, "painel-auditoria-1440-claro.png");
 
-  // verify via API
+  // conferir via API
   const verifyRes = await page.request.get(`${baseURL}/api/migrations/${mig.summary.migrationRunId}/verify`);
   expect(verifyRes.ok()).toBeTruthy();
   const verify = await verifyRes.json();
@@ -196,6 +214,10 @@ test("fluxo completo: migrar, conferir pontes, corrigir rejeição, ver trilha e
   expect(countChecks.every((c: { ok: boolean }) => c.ok)).toBeTruthy();
   const divs = verify.divergences.filter((d: { kind: string }) => d.kind === "TOTAL_VENDA_DIVERGENTE");
   expect(divs.map((d: { sourcePk: string }) => d.sourcePk).sort((a:string,b:string)=>Number(a)-Number(b))).toEqual(["17","79","85","150","152","226","237","246","266","280"]);
+  const post = verify.divergences.filter((d: { kind: string }) => d.kind === "TOTAL_VENDA_DIVERGENTE_POS_CARGA");
+  // Venda 77: divergência pós-carga explicada pela rejeição do item 212 (FK irrecuperável) — não é bug.
+  expect(post.length).toBe(1);
+  expect(post[0].sourcePk).toBe("77");
 
   // relatório
   await page.goto(`/migrations/${mig.summary.migrationRunId}/report`);
@@ -250,6 +272,11 @@ test("responsivo 360/768/1440 em tema claro e escuro sem overflow horizontal", a
       await expectNoHorizontalOverflow(page, `rejeicoes ${vp.name} ${theme}`);
       await runAxe(page, `rejeicoes ${vp.name} ${theme}`);
       await shot(page, `painel-rejeicoes-${vp.name}-${theme}.png`);
+
+      await page.goto(`/migrations/${runId}/alerts`);
+      await expect(page.getByRole("heading", { name: "Alertas de qualidade" })).toBeVisible();
+      await expectNoHorizontalOverflow(page, `alertas ${vp.name} ${theme}`);
+      await runAxe(page, `alertas ${vp.name} ${theme}`);
 
       await page.goto(`/migrations/${runId}/audit`);
       await expect(page.getByRole("heading", { name: "Trilha de auditoria" })).toBeVisible();

@@ -66,6 +66,14 @@ describe("Conversão de Currency (sem float)", () => {
     expect(currencyStringToCents("-4.0000")).toBe(-400);
   });
 
+  it("arredondamento determinístico: meio centavo sobe (half-up) e valor minúsculo", () => {
+    expect(currencyStringToCents("0.0001")).toBe(0);
+    expect(currencyStringToCents("0.0050")).toBe(1);
+    expect(currencyStringToCents("0.0049")).toBe(0);
+    expect(currencyStringToCents("1.9940")).toBe(199);
+    expect(currencyStringToCents("1.9950")).toBe(200);
+  });
+
   it("formata centavos em BRL", () => {
     expect(centsToBRL(1890)).toBe("R$ 18,90");
     expect(centsToBRL(0)).toBe("R$ 0,00");
@@ -94,11 +102,9 @@ describe("Validações (CPF/CNPJ/obrigatório/FK/duplicado/negativo)", () => {
     expect(isValidCnpj("00.000.000/0000-00")).toBe(false);
     expect(isValidCnpj("00000000000000")).toBe(false);
     expect(isValidCnpj("11.222.333/0001-81")).toBe(true); // válido
-    // formato estruturalmente ok (14 dígitos) mas DV incorreto: política do projeto rejeita por regra de CNPJ inválido apenas quando zerado/estrutural;
-    // a validação de DV é coberta por isValidCnpj() (checksum) - aqui documentamos a política real.
   });
 
-  it("regras sobre a fixture produzem rejeições esperadas por sujeira", () => {
+  it("política de sujeira: qualidade vira alerta e só FK irrecuperável vira rejeição", () => {
     const plan = buildDefaultPlan(fixturePath);
     const sourceKeys: Record<string, Set<string>> = {};
     for (const t of plan.tables) {
@@ -110,54 +116,76 @@ describe("Validações (CPF/CNPJ/obrigatório/FK/duplicado/negativo)", () => {
     const prodMap = plan.tables.find((t) => t.sourceTable === "Produtos")!;
     const prodRes = validateTable(produtos, prodMap, { sourceKeys }, Object.keys(produtos[0]));
 
-    const neg = prodRes.rejected.filter((r) => r.columnName === "Estoque" && r.ruleCode === "VALOR_NEGATIVO");
+    // Qualidade de dado => carregado com alerta (não rejeitado)
+    expect(prodRes.rejected).toHaveLength(0);
+    expect(prodRes.accepted).toHaveLength(32);
+
+    const neg = prodRes.alerts.filter((a) => a.columnName === "Estoque" && a.code === "VALOR_NEGATIVO");
     expect(neg).toHaveLength(1);
     expect(neg[0].sourcePk).toBe("4");
-    expect(neg[0].reason).toContain("-4");
+    expect(neg[0].message).toContain("-4");
+    // linha foi carregada (com o valor original) para correção
+    expect(prodRes.accepted.find((r) => r.sourcePk === "4")?.data["estoque"]).toBe(-4);
 
-    const blank = prodRes.rejected.filter((r) => r.columnName === "Descricao" && r.ruleCode === "OBRIGATORIO");
+    const blank = prodRes.alerts.filter((a) => a.columnName === "Descricao" && a.code === "OBRIGATORIO_VAZIO");
     expect(blank).toHaveLength(1);
     expect(blank[0].sourcePk).toBe("10");
+    expect(prodRes.accepted.find((r) => r.sourcePk === "10")?.data["descricao"]).toBe("");
 
-    const forn99 = prodRes.rejected.filter((r) => r.columnName === "IdFornecedor" && r.ruleCode === "FK_ORFA" && r.sourcePk === "12");
+    const forn99 = prodRes.alerts.filter((a) => a.columnName === "IdFornecedor" && a.code === "FK_ORFA_ORIGEM" && a.sourcePk === "12");
     expect(forn99).toHaveLength(1);
-    expect(forn99[0].reason).toContain("99");
+    expect(forn99[0].message).toContain("99");
+    // FK irrecuperável como referência, mas coluna é nulável: carrega sem referência
+    expect(prodRes.accepted.find((r) => r.sourcePk === "12")?.data["idFornecedor"]).toBeNull();
 
-    // data cadastro nula: aceita (campo opcional)
-    const p8Accepted = prodRes.accepted.find((r) => r.sourcePk === "8");
-    expect(p8Accepted).toBeTruthy();
-    expect(p8Accepted?.data["dataCadastro"]).toBeNull();
+    // data cadastro nula: carregada com alerta informativo
+    const p8 = prodRes.accepted.find((r) => r.sourcePk === "8");
+    expect(p8).toBeTruthy();
+    expect(p8?.data["dataCadastro"]).toBeNull();
+    const dataNula = prodRes.alerts.filter((a) => a.sourcePk === "8" && a.code === "DATA_NULA");
+    expect(dataNula).toHaveLength(1);
 
     const fornecedores = readTableRows(fixturePath, "Fornecedores");
     const fornMap = plan.tables.find((t) => t.sourceTable === "Fornecedores")!;
     const fornRes = validateTable(fornecedores, fornMap, { sourceKeys }, Object.keys(fornecedores[0]));
-    const cnpjZerado = fornRes.rejected.filter((r) => r.columnName === "CNPJ" && r.ruleCode === "CNPJ_INVALIDO");
+    expect(fornRes.rejected).toHaveLength(0);
+    expect(fornRes.accepted).toHaveLength(8);
+    const cnpjZerado = fornRes.alerts.filter((a) => a.columnName === "CNPJ" && a.code === "CNPJ_INVALIDO");
     expect(cnpjZerado).toHaveLength(1);
     expect(cnpjZerado[0].sourcePk).toBe("7");
+    expect(cnpjZerado[0].message).toContain("00.000.000/0000-00");
 
     const clientes = readTableRows(fixturePath, "Clientes");
     const cliMap = plan.tables.find((t) => t.sourceTable === "Clientes")!;
     const cliRes = validateTable(clientes, cliMap, { sourceKeys }, Object.keys(clientes[0]));
+    expect(cliRes.rejected).toHaveLength(0);
+    expect(cliRes.accepted).toHaveLength(60);
 
-    const dup = cliRes.rejected.filter((r) => r.columnName === "CPF" && r.ruleCode === "DUPLICADO");
+    const dup = cliRes.alerts.filter((a) => a.columnName === "CPF" && a.code === "DUPLICADO");
     expect(dup).toHaveLength(1);
     expect(dup[0].sourcePk).toBe("12");
-    // o primeiro (id 4) foi aceito
+    // duplicado foi carregado (alerta), e o primeiro também
     expect(cliRes.accepted.find((r) => r.sourcePk === "4")).toBeTruthy();
+    expect(cliRes.accepted.find((r) => r.sourcePk === "12")).toBeTruthy();
 
-    const cpfInv = cliRes.rejected.filter((r) => r.columnName === "CPF" && r.ruleCode === "CPF_INVALIDO");
+    const cpfInv = cliRes.alerts.filter((a) => a.columnName === "CPF" && a.code === "CPF_INVALIDO");
     expect(cpfInv).toHaveLength(1);
     expect(cpfInv[0].sourcePk).toBe("21");
+    expect(cliRes.accepted.find((r) => r.sourcePk === "21")).toBeTruthy();
 
-    const nomeVazio = cliRes.rejected.filter((r) => r.columnName === "Nome" && r.ruleCode === "OBRIGATORIO");
+    const nomeVazio = cliRes.alerts.filter((a) => a.columnName === "Nome" && a.code === "OBRIGATORIO_VAZIO");
     expect(nomeVazio).toHaveLength(1);
     expect(nomeVazio[0].sourcePk).toBe("31");
+    expect(cliRes.accepted.find((r) => r.sourcePk === "31")).toBeTruthy();
 
+    // Item órfão: FK obrigatória (IdProduto não nulável) apontando para registro inexistente na origem => REJEIÇÃO
     const itens = readTableRows(fixturePath, "ItensVenda");
     const itemMap = plan.tables.find((t) => t.sourceTable === "ItensVenda")!;
     const itemRes = validateTable(itens, itemMap, { sourceKeys }, Object.keys(itens[0]));
-    const orfao500 = itemRes.rejected.filter((r) => r.columnName === "IdProduto" && r.ruleCode === "FK_ORFA" && r.sourcePk === "212");
+    const orfao500 = itemRes.rejected.filter((r) => r.columnName === "IdProduto" && r.ruleCode === "FK_ORFA_ORIGEM" && r.sourcePk === "212");
     expect(orfao500).toHaveLength(1);
     expect(orfao500[0].reason).toContain("500");
+    expect(itemRes.rejected).toHaveLength(1);
+    expect(itemRes.accepted).toHaveLength(890);
   });
 });
