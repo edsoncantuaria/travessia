@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-journal
+.env
+coverage/
+test-results/
+playwright-report/
+tools/jars/
