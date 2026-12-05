@@ -14,6 +14,6 @@
   <line x1="90" y1="420" x2="1110" y2="420" stroke="#BFC2B6" stroke-width="1"/>
   <text x="90" y="470" font-family="monospace" font-size="20" fill="#2E5A44" letter-spacing="3">CONFERIDO</text>
   <text x="320" y="470" font-family="monospace" font-size="20" fill="#A93A1F" letter-spacing="3">DIVERGENTE</text>
-  <text x="570" y="470" font-family="monospace" font-size="20" fill="#8A6414" letter-spacing="3">PENDENTE</text>
+  <text x="570" y="470" font-family="monospace" font-size="20" fill="#7A5710" letter-spacing="3">PENDENTE</text>
   <text x="90" y="540" font-family="monospace" font-size="18" fill="#524F48">Mercearia Horizonte — demonstração</text>
 </svg>

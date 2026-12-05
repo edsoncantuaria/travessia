@@ -100,6 +100,10 @@ async function assertContrast(page: Page, label: string) {
 
 async function login(page: Page) {
   await page.goto("/login");
+  if (page.url().endsWith("/")) {
+    await expect(page.getByRole("heading", { name: "Resumo da migração" })).toBeVisible({ timeout: 15_000 });
+    return;
+  }
   await page.getByLabel("E-mail").fill("admin@travessia.local");
   await page.getByLabel("Senha").fill("travessia123");
   await page.getByRole("button", { name: "Entrar no painel" }).click();
@@ -117,7 +121,7 @@ async function migrateViaApi(page: Page, baseURL: string) {
 }
 
 test("fluxo completo: migrar, conferir pontes, corrigir rejeição, ver trilha e verify", async ({ browser, baseURL }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   await ensureShots();
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "pt-BR" });

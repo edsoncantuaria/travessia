@@ -7,7 +7,7 @@
 
 <section class="panel mb-16">
   <div class="panel-header"><h2>Pontes por tabela</h2></div>
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{t.painel.tabelaRolagem}}">
     <table>
       <thead><tr><th>Tabela</th><th class="num">Lidas</th><th class="num">Gravadas</th><th class="num">Rejeitadas</th><th>Status</th></tr></thead>
       <tbody>
@@ -54,7 +54,7 @@
 <section class="panel">
   <div class="panel-header"><h2>Rejeições</h2></div>
   {{#if rejections.length}}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{t.painel.tabelaRolagem}}">
     <table>
       <thead><tr><th>Tabela</th><th class="num">Linha</th><th>PK</th><th>Coluna</th><th>Regra</th><th>Motivo</th><th>Estado</th></tr></thead>
       <tbody>

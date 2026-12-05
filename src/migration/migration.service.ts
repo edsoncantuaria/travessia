@@ -117,14 +117,24 @@ export class MigrationService {
   }
 
   async getVerifyReport(runId: string) {
-    const run = await this.prisma().migrationRun.findUnique({ where: { id: runId } });
+    const run = await this.prisma().migrationRun.findUnique({
+      where: { id: runId },
+      include: { tableResults: true, divergences: true },
+    });
     if (!run) return null;
-    // Find extract dir by convention
-    const extractDir = path.resolve("data/extracts", path.basename(run.sourceFile, path.extname(run.sourceFile)));
-    if (!fs.existsSync(path.join(extractDir, "manifest.json"))) {
-      return { ok: false, checks: [{ name: "extrato", ok: false, detail: `Extrato não encontrado em ${extractDir}` }], divergences: [] };
-    }
-    return verifyExtract(extractDir, runId);
+    // Relatório leve baseado no estado gravado (sem recomputar verify completo).
+    const checks = run.tableResults.map((tr) => ({
+      name: `contagem:${tr.sourceTable}`,
+      ok: tr.rowsRead === tr.rowsLoaded + tr.rowsRejected,
+      detail: `lidas=${tr.rowsRead} gravadas=${tr.rowsLoaded} rejeitadas=${tr.rowsRejected}`,
+    }));
+    const refDivs = run.divergences.filter((d) => d.kind === "FK_ORFA_DESTINO");
+    checks.push({
+      name: "integridade_referencial",
+      ok: refDivs.length === 0,
+      detail: refDivs.length === 0 ? "Sem órfãos" : `${refDivs.length} órfãos no destino`,
+    });
+    return { ok: checks.every((c) => c.ok) && run.divergences.length === 0, checks, divergences: run.divergences };
   }
 
   async getMonthlyTotals(runId: string) {

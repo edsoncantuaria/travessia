@@ -34,6 +34,7 @@ export const textos = {
     rejeitadas: "Rejeitadas",
     status: "Status",
     antesDepois: "Antes e depois",
+    tabelaRolagem: "Tabela com rolagem horizontal",
     conferencias: "Conferências",
     divergencias: "Divergências",
     abrir: "Abrir",
