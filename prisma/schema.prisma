@@ -1,0 +1,220 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Fornecedor {
+  id             Int       @id @default(autoincrement())
+  idOrigem       Int       @unique
+  nome           String
+  cnpj           String
+  telefone       String?
+  cidade         String?
+  sourceRowHash  String
+  migrationRunId String
+  createdAt      DateTime  @default(now())
+
+  produtos Produto[]
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+}
+
+model Produto {
+  id             Int       @id @default(autoincrement())
+  idOrigem       Int       @unique
+  codigo         String
+  descricao      String
+  idFornecedor   Int?
+  precoCustoCents Int
+  precoVendaCents Int
+  estoque        Int
+  unidade        String?
+  ativo          Boolean
+  dataCadastro   DateTime?
+  observacao     String?
+  sourceRowHash  String
+  migrationRunId String
+  createdAt      DateTime  @default(now())
+
+  fornecedor   Fornecedor? @relation(fields: [idFornecedor], references: [idOrigem])
+  itensVenda   ItemVenda[]
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+}
+
+model Cliente {
+  id               Int      @id @default(autoincrement())
+  idOrigem         Int      @unique
+  nome             String
+  cpf              String
+  telefone         String?
+  bairro           String?
+  limiteFiadoCents Int
+  sourceRowHash    String
+  migrationRunId   String
+  createdAt        DateTime @default(now())
+
+  vendas       Venda[]
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+}
+
+model Venda {
+  id             Int      @id @default(autoincrement())
+  idOrigem       Int      @unique
+  dataVenda      DateTime
+  idCliente      Int?
+  formaPagamento String
+  totalCents     Int
+  sourceRowHash  String
+  migrationRunId String
+  createdAt      DateTime @default(now())
+
+  cliente      Cliente?   @relation(fields: [idCliente], references: [idOrigem])
+  itens        ItemVenda[]
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+}
+
+model ItemVenda {
+  id             Int    @id @default(autoincrement())
+  idOrigem       Int    @unique
+  idVenda        Int
+  idProduto      Int
+  quantidade     Float
+  precoUnitCents Int
+  sourceRowHash  String
+  migrationRunId String
+  createdAt      DateTime @default(now())
+
+  venda        Venda      @relation(fields: [idVenda], references: [idOrigem])
+  produto      Produto    @relation(fields: [idProduto], references: [idOrigem])
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+}
+
+model MigrationRun {
+  id            String   @id
+  sourceFile    String
+  sourceHash    String
+  sourceSize    Int
+  startedAt     DateTime @default(now())
+  finishedAt    DateTime?
+  status        String   // running | completed | failed
+  mode          String   // dry-run | load
+  manifestJson  String?
+  mappingJson   String?
+  notes         String?
+
+  tableResults TableResult[]
+  rejections   Rejection[]
+  auditEvents  AuditEvent[]
+  divergences  Divergence[]
+  fornecedores Fornecedor[]
+  produtos     Produto[]
+  clientes     Cliente[]
+  vendas       Venda[]
+  itensVenda   ItemVenda[]
+}
+
+model TableResult {
+  id             Int      @id @default(autoincrement())
+  migrationRunId String
+  tableName      String
+  sourceTable    String
+  rowsRead       Int
+  rowsLoaded     Int
+  rowsRejected   Int
+  rowsAlerted    Int      @default(0)
+  durationMs     Int
+  sourceHash     String?
+  status         String   // ok | partial | error
+
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+
+  @@unique([migrationRunId, tableName])
+}
+
+model Rejection {
+  id             Int      @id @default(autoincrement())
+  migrationRunId String
+  tableName      String
+  sourceTable    String
+  rowIndex       Int
+  sourcePk       String?
+  columnName     String?
+  ruleCode       String
+  reason         String
+  rawValue       String?
+  rowJson        String
+  status         String   @default("pendente") // pendente | corrigida | descartada
+  createdAt      DateTime @default(now())
+
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+  corrections  Correction[]
+}
+
+model Correction {
+  id           Int      @id @default(autoincrement())
+  rejectionId  Int
+  migrationRunId String
+  fieldName    String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  actor        String
+  createdAt    DateTime @default(now())
+  result       String   // aplicada | rejeitada
+  resultDetail String?
+
+  rejection    Rejection @relation(fields: [rejectionId], references: [id])
+}
+
+model AuditEvent {
+  id             Int      @id @default(autoincrement())
+  migrationRunId String?
+  actor          String
+  action         String
+  entityType     String
+  entityId       String?
+  beforeJson     String?
+  afterJson      String?
+  detail         String?
+  createdAt      DateTime @default(now())
+
+  migrationRun MigrationRun? @relation(fields: [migrationRunId], references: [id])
+}
+
+model Divergence {
+  id             Int      @id @default(autoincrement())
+  migrationRunId String
+  tableName      String
+  sourcePk       String
+  kind           String
+  detail         String
+  expected       String?
+  actual         String?
+  createdAt      DateTime @default(now())
+
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  name         String
+  role         String   // admin | leitura
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  sessions Session[]
+}
+
+model Session {
+  id        String   @id
+  userId    Int
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
