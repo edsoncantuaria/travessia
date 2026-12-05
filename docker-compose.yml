@@ -1,0 +1,35 @@
+# Roteiro de infraestrutura (NÃO EXECUTADO neste repositório).
+# Uso pretendido: subir PostgreSQL para testes locais/produção.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: travessia
+      POSTGRES_USER: travessia
+      POSTGRES_PASSWORD: travessia
+    ports:
+      - "5432:5432"
+    volumes:
+      - travessia_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travessia -d travessia"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  travessia_pg:
+
+# Aplicação (exemplo; requer build e DATABASE_URL postgresql://...)
+#  app:
+#    build: .
+#    environment:
+#      DATABASE_URL: postgresql://travessia:travessia@postgres:5432/travessia
+#      SESSION_SECRET: troque-este-segredo
+#      PORT: 3070
+#    ports:
+#      - "3070:3070"
+#    depends_on:
+#      postgres:
+#        condition: service_healthy
