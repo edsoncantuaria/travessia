@@ -14,32 +14,32 @@
 
 {{#if latest}}
 <div class="grid grid-4 mb-16">
-  <div class="stat"><span class="stat-label">{{t.painel.lidas}}</span><span class="stat-value" data-testid="total-read">{{totalRead}}</span><span class="small muted">linhas na origem</span></div>
-  <div class="stat"><span class="stat-label">{{t.painel.gravadas}}</span><span class="stat-value" data-testid="total-loaded">{{totalLoaded}}</span><span class="small muted">linhas no destino</span></div>
-  <div class="stat"><span class="stat-label">{{t.painel.rejeitadas}}</span><span class="stat-value" data-testid="total-rejected">{{totalRejected}}</span><span class="small muted">linhas rejeitadas</span></div>
-  <div class="stat"><span class="stat-label">Divergências</span><span class="stat-value" data-testid="total-divergences">{{latest._count.divergences}}</span><span class="small muted">detectadas no verify</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.lidas}}</span><span class="stat-value" data-testid="total-read">{{totalRead}}</span><span class="small muted">{{t.painel.linhasNaOrigem}}</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.gravadas}}</span><span class="stat-value" data-testid="total-loaded">{{totalLoaded}}</span><span class="small muted">{{t.painel.linhasNoDestino}}</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.rejeitadas}}</span><span class="stat-value" data-testid="total-rejected">{{totalRejected}}</span><span class="small muted">{{t.painel.linhasRejeitadas}}</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.alertas}}</span><span class="stat-value" data-testid="total-alerts">{{openAlerts}}</span><span class="small muted">{{t.painel.alertasAbertos}}</span></div>
 </div>
 
 <section class="panel mb-16" aria-labelledby="antes-depois">
   <div class="panel-header spread">
     <h2 id="antes-depois">{{t.painel.antesDepois}}</h2>
-    <span class="small muted mono">hash {{shortHash latest.sourceHash}}</span>
+    <span class="small muted">Resumo de origem <span class="mono" title="{{latest.sourceHash}}">{{shortHash latest.sourceHash}}</span></span>
   </div>
   <div class="before-after">
     <div class="ba-col">
       <div class="ba-head">{{t.painel.origemCol}}</div>
       <div class="ba-body">
-        <div class="ba-row"><span class="k">Arquivo</span><span class="v">{{latest.sourceFile}}</span></div>
-        <div class="ba-row"><span class="k">SHA-256</span><span class="v mono">{{shortHash latest.sourceHash}}</span></div>
-        <div class="ba-row"><span class="k">Linhas lidas</span><span class="v">{{totalRead}}</span></div>
+        <div class="ba-row"><span class="k">{{t.painel.arquivo}}</span><span class="v">{{latest.sourceFile}}</span></div>
+        <div class="ba-row"><span class="k">{{t.painel.hashOrigem}}</span><span class="v mono" title="{{latest.sourceHash}}">{{shortHash latest.sourceHash}}</span></div>
+        <div class="ba-row"><span class="k">{{t.painel.linhasLidas}}</span><span class="v">{{totalRead}}</span></div>
       </div>
     </div>
     <div class="ba-col">
       <div class="ba-head">{{t.painel.destinoCol}}</div>
       <div class="ba-body">
-        <div class="ba-row"><span class="k">Execução</span><span class="v mono">{{latest.id}}</span></div>
-        <div class="ba-row"><span class="k">Status</span><span class="v">{{latest.status}}</span></div>
-        <div class="ba-row"><span class="k">Linhas gravadas</span><span class="v">{{totalLoaded}}</span></div>
+        <div class="ba-row"><span class="k">{{t.painel.execucao}}</span><span class="v" title="{{latest.id}}">{{latest.runLabel}} <span class="small muted mono">({{shortHash latest.id}})</span></span></div>
+        <div class="ba-row"><span class="k">{{t.painel.status}}</span><span class="v">{{latest.statusLabel}}</span></div>
+        <div class="ba-row"><span class="k">{{t.painel.linhasGravadas}}</span><span class="v">{{totalLoaded}}</span></div>
       </div>
     </div>
   </div>
@@ -51,7 +51,11 @@
       <p class="kicker">{{t.painel.pontes}}</p>
       <h2 id="pontes">Pontes por tabela</h2>
     </div>
-    <a class="btn btn-small" href="/migrations/{{latest.id}}">{{t.painel.abrir}}</a>
+    <div class="row">
+      <a class="btn btn-small" href="/migrations/{{latest.id}}/alerts">{{t.painel.verAlertas}}</a>
+      <a class="btn btn-small" href="/migrations/{{latest.id}}/rejections">{{t.painel.verRejeicoes}}</a>
+      <a class="btn btn-small" href="/migrations/{{latest.id}}">{{t.painel.abrir}}</a>
+    </div>
   </div>
   <div class="bridges">
     {{#each latest.tableResults}}
@@ -68,7 +72,8 @@
       <div class="bridge-status">
         {{#if (eq status "ok")}}<span class="seal seal-conferido" data-testid="selo-{{sourceTable}}">{{../t.painel.conferido}}</span>{{/if}}
         {{#if (eq status "partial")}}<span class="seal seal-pendente" data-testid="selo-{{sourceTable}}">{{../t.painel.pendente}}</span>{{/if}}
-        {{#if (eq status "error")}}<span class="seal seal-divergente" data-testid="selo-{{sourceTable}}">{{../t.painel.erro}}</span>{{/if}}
+        {{#if (eq status "error")}}<span class="seal seal-divergente" data-testid="selo-{{sourceTable}}">{{../t.painel.divergente}}</span>{{/if}}
+        {{#if rowsAlerted}}<div class="small muted mt-8" data-testid="alertas-{{sourceTable}}">{{rowsAlerted}} {{../t.painel.alertasLabel}}</div>{{/if}}
         <div class="mt-8"><a class="btn btn-small" href="/migrations/{{../latest.id}}/tables/{{targetTable}}">{{../t.painel.abrir}}</a></div>
       </div>
     </div>

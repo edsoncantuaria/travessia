@@ -3,7 +3,7 @@ import type { Request, Response } from "express";
 import { AuthService } from "../auth/auth.service.js";
 import type { RequestWithUser } from "../auth/auth.guard.js";
 import { MigrationService } from "../migration/migration.service.js";
-import { textos } from "../textos.js";
+import { textos, rotuloStatus } from "../textos.js";
 
 function parseIntOr(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -23,7 +23,11 @@ function checkLoginRateLimit(ip: string): boolean {
 }
 
 function baseContext(req: RequestWithUser) {
-  return { t: textos, user: req.user ?? null, path: req.path };
+  return { t: textos, user: req.user ?? null, path: req.path, rotuloStatus };
+}
+
+function enrichRun<T extends { id: string; status: string; startedAt: Date | string }>(run: T, index: number) {
+  return { ...run, runLabel: `Execução nº ${index}`, statusLabel: rotuloStatus(run.status) };
 }
 
 @Controller()
@@ -65,14 +69,17 @@ export class PanelController {
     if (!user) return res.redirect("/login");
     (req as RequestWithUser).user = user;
     const runs = await this.svc.listRuns();
-    const latest = runs[0] ?? null;
+    const latestRaw = runs[0] ?? null;
     let monthly: Array<{ month: string; totalCents: number }> = [];
-    let totalRead = 0, totalLoaded = 0, totalRejected = 0;
-    if (latest) {
-      monthly = await this.svc.getMonthlyTotals(latest.id);
-      for (const tr of latest.tableResults) { totalRead += tr.rowsRead; totalLoaded += tr.rowsLoaded; totalRejected += tr.rowsRejected; }
+    let totalRead = 0, totalLoaded = 0, totalRejected = 0, totalAlerted = 0, openAlerts = 0;
+    let latest: ReturnType<typeof enrichRun> | null = null;
+    if (latestRaw) {
+      latest = enrichRun(latestRaw, runs.length);
+      monthly = await this.svc.getMonthlyTotals(latestRaw.id);
+      for (const tr of latestRaw.tableResults) { totalRead += tr.rowsRead; totalLoaded += tr.rowsLoaded; totalRejected += tr.rowsRejected; totalAlerted += tr.rowsAlerted ?? 0; }
+      openAlerts = await this.svc.getAlerts(latestRaw.id, { status: "aberto", page: 1, pageSize: 1 }).then((r) => r.total);
     }
-    return res.render("home", { ...baseContext(req as RequestWithUser), runs, latest, monthly, totalRead, totalLoaded, totalRejected });
+    return res.render("home", { ...baseContext(req as RequestWithUser), runs, latest, monthly, totalRead, totalLoaded, totalRejected, totalAlerted, openAlerts });
   }
 
   @Get("/migrations/:id")
@@ -80,13 +87,18 @@ export class PanelController {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
     if (!user) return res.redirect("/login");
     req.user = user;
-    const run = await this.svc.getRun(id);
-    if (!run) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runRaw = await this.svc.getRun(id);
+    if (!runRaw) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runs = await this.svc.listRuns();
+    const index = runs.length - runs.findIndex((r) => r.id === id);
+    const run = enrichRun(runRaw, index > 0 ? index : 1);
     const monthly = await this.svc.getMonthlyTotals(id);
-    const totalRead = run.tableResults.reduce((a, t) => a + t.rowsRead, 0);
-    const totalLoaded = run.tableResults.reduce((a, t) => a + t.rowsLoaded, 0);
-    const totalRejected = run.tableResults.reduce((a, t) => a + t.rowsRejected, 0);
-    return res.render("migration", { ...baseContext(req), run, monthly, totalRead, totalLoaded, totalRejected });
+    const totalRead = runRaw.tableResults.reduce((a, t) => a + t.rowsRead, 0);
+    const totalLoaded = runRaw.tableResults.reduce((a, t) => a + t.rowsLoaded, 0);
+    const totalRejected = runRaw.tableResults.reduce((a, t) => a + t.rowsRejected, 0);
+    const totalAlerted = runRaw.tableResults.reduce((a, t) => a + (t.rowsAlerted ?? 0), 0);
+    const openAlerts = await this.svc.getAlerts(id, { status: "aberto", page: 1, pageSize: 1 }).then((r) => r.total);
+    return res.render("migration", { ...baseContext(req), run, monthly, totalRead, totalLoaded, totalRejected, totalAlerted, openAlerts });
   }
 
   @Get("/migrations/:id/tables/:table")
@@ -94,8 +106,11 @@ export class PanelController {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
     if (!user) return res.redirect("/login");
     req.user = user;
-    const run = await this.svc.getRun(id);
-    if (!run) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runRaw = await this.svc.getRun(id);
+    if (!runRaw) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runs = await this.svc.listRuns();
+    const index = runs.length - runs.findIndex((r) => r.id === id);
+    const run = enrichRun(runRaw, index > 0 ? index : 1);
     const p = parseIntOr(page, 1);
     const data = await this.svc.getTableRows(id, table, p, 20, q);
     const totalPages = Math.max(1, Math.ceil(data.total / 20));
@@ -108,12 +123,31 @@ export class PanelController {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
     if (!user) return res.redirect("/login");
     req.user = user;
-    const run = await this.svc.getRun(id);
-    if (!run) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runRaw = await this.svc.getRun(id);
+    if (!runRaw) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runs = await this.svc.listRuns();
+    const index = runs.length - runs.findIndex((r) => r.id === id);
+    const run = enrichRun(runRaw, index > 0 ? index : 1);
     const p = parseIntOr(page, 1);
     const data = await this.svc.getRejections(id, { tableName: tableName || undefined, status: status || undefined, q: q || undefined, page: p, pageSize: 20 });
     const totalPages = Math.max(1, Math.ceil(data.total / 20));
     return res.render("rejections", { ...baseContext(req), run, rejections: data.rows, total: data.total, page: p, totalPages, tableName: tableName ?? "", status: status ?? "", q: q ?? "", hasPrev: p > 1, hasNext: p < totalPages, prevPage: p - 1, nextPage: p + 1 });
+  }
+
+  @Get("/migrations/:id/alerts")
+  async alertsPage(@Param("id") id: string, @Query("tableName") tableName: string | undefined, @Query("status") status: string | undefined, @Query("code") code: string | undefined, @Query("q") q: string | undefined, @Query("page") page: string | undefined, @Req() req: RequestWithUser, @Res() res: Response) {
+    const user = this.auth.readSessionToken(req.cookies?.travessia_session);
+    if (!user) return res.redirect("/login");
+    req.user = user;
+    const runRaw = await this.svc.getRun(id);
+    if (!runRaw) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runs = await this.svc.listRuns();
+    const index = runs.length - runs.findIndex((r) => r.id === id);
+    const run = enrichRun(runRaw, index > 0 ? index : 1);
+    const p = parseIntOr(page, 1);
+    const data = await this.svc.getAlerts(id, { tableName: tableName || undefined, status: status || undefined, code: code || undefined, q: q || undefined, page: p, pageSize: 20 });
+    const totalPages = Math.max(1, Math.ceil(data.total / 20));
+    return res.render("alerts", { ...baseContext(req), run, alerts: data.rows, total: data.total, page: p, totalPages, tableName: tableName ?? "", status: status ?? "", code: code ?? "", q: q ?? "", hasPrev: p > 1, hasNext: p < totalPages, prevPage: p - 1, nextPage: p + 1 });
   }
 
   @Get("/migrations/:id/audit")
@@ -121,8 +155,11 @@ export class PanelController {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
     if (!user) return res.redirect("/login");
     req.user = user;
-    const run = await this.svc.getRun(id);
-    if (!run) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runRaw = await this.svc.getRun(id);
+    if (!runRaw) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runs = await this.svc.listRuns();
+    const index = runs.length - runs.findIndex((r) => r.id === id);
+    const run = enrichRun(runRaw, index > 0 ? index : 1);
     const p = parseIntOr(page, 1);
     const data = await this.svc.listAudit(id, p, 50);
     const totalPages = Math.max(1, Math.ceil(data.total / 50));
@@ -134,12 +171,16 @@ export class PanelController {
     const user = this.auth.readSessionToken(req.cookies?.travessia_session);
     if (!user) return res.redirect("/login");
     req.user = user;
-    const run = await this.svc.getRun(id);
-    if (!run) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runRaw = await this.svc.getRun(id);
+    if (!runRaw) return res.status(404).render("404", { ...baseContext(req), message: "Migração não encontrada." });
+    const runs = await this.svc.listRuns();
+    const index = runs.length - runs.findIndex((r) => r.id === id);
+    const run = enrichRun(runRaw, index > 0 ? index : 1);
     const monthly = await this.svc.getMonthlyTotals(id);
     const verify = await this.svc.getVerifyReport(id);
     const rejections = await this.svc.getRejections(id, { page: 1, pageSize: 500 });
-    return res.render("report", { ...baseContext(req), run, monthly, verify, rejections: rejections.rows, layout: false });
+    const alerts = await this.svc.getAlerts(id, { page: 1, pageSize: 500 });
+    return res.render("report", { ...baseContext(req), run, monthly, verify, rejections: rejections.rows, alerts: alerts.rows, layout: false });
   }
 
   @Get("*path")

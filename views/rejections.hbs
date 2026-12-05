@@ -1,7 +1,7 @@
 {{> head title=t.painel.rejeicoes}}
 <div class="page-header spread">
   <div>
-    <p class="kicker"><a href="/migrations/{{run.id}}">{{t.painel.execucao}} {{run.id}}</a></p>
+    <p class="kicker"><a href="/migrations/{{run.id}}">{{run.runLabel}}</a></p>
     <h1>{{t.painel.rejeicoes}}</h1>
     <p class="lead">Linhas que não entraram na carga. Cada rejeição traz motivo, coluna e valor original.</p>
   </div>
@@ -36,8 +36,8 @@
     <thead>
       <tr>
         <th>Tabela</th>
-        <th class="num">Linha</th>
-        <th>PK origem</th>
+        <th class="num">{{t.painel.linhaArquivo}}</th>
+        <th>{{t.painel.pkOrigem}}</th>
         <th>Coluna</th>
         <th>Regra</th>
         <th>Motivo</th>
@@ -50,7 +50,7 @@
       {{#each rejections}}
       <tr data-testid="rejection-row-{{id}}">
         <td class="mono">{{sourceTable}}</td>
-        <td class="num">{{rowIndex}}</td>
+        <td class="num" title="Índice interno: {{rowIndex}}">{{add1 rowIndex}}</td>
         <td class="mono">{{sourcePk}}</td>
         <td class="mono">{{columnName}}</td>
         <td class="mono">{{ruleCode}}</td>

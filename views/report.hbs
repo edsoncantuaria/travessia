@@ -2,14 +2,14 @@
 <div class="page-header">
   <p class="kicker">Relatório de migração</p>
   <h1>{{run.sourceFile}}</h1>
-  <p class="lead mono small">Execução {{run.id}} — SHA-256 {{shortHash run.sourceHash}}</p>
+  <p class="lead small">{{run.runLabel}} — <span class="mono" title="{{run.sourceHash}}">Resumo de origem {{shortHash run.sourceHash}}</span> <span class="mono muted" title="{{run.id}}">({{shortHash run.id}})</span></p>
 </div>
 
 <section class="panel mb-16">
   <div class="panel-header"><h2>Pontes por tabela</h2></div>
   <div class="table-wrap" tabindex="0" role="region" aria-label="{{t.painel.tabelaRolagem}}">
     <table>
-      <thead><tr><th>Tabela</th><th class="num">Lidas</th><th class="num">Gravadas</th><th class="num">Rejeitadas</th><th>Status</th></tr></thead>
+      <thead><tr><th>Tabela</th><th class="num">Lidas</th><th class="num">Gravadas</th><th class="num">Rejeitadas</th><th class="num">Alertas</th><th>Situação</th></tr></thead>
       <tbody>
         {{#each run.tableResults}}
         <tr>
@@ -17,7 +17,8 @@
           <td class="num">{{rowsRead}}</td>
           <td class="num">{{rowsLoaded}}</td>
           <td class="num">{{rowsRejected}}</td>
-          <td>{{status}}</td>
+          <td class="num">{{rowsAlerted}}</td>
+          <td>{{statusLabel status}}</td>
         </tr>
         {{/each}}
       </tbody>
@@ -26,7 +27,7 @@
 </section>
 
 <section class="panel mb-16">
-  <div class="panel-header"><h2>Verificação</h2></div>
+  <div class="panel-header"><h2>Conferência</h2></div>
   {{#if verify}}
   <ul class="divergence-list">
     {{#each verify.checks}}
@@ -34,7 +35,7 @@
     {{/each}}
   </ul>
   {{else}}
-  <p class="muted">Verificação não disponível.</p>
+  <p class="muted">Conferência não disponível.</p>
   {{/if}}
 </section>
 
@@ -56,11 +57,11 @@
   {{#if rejections.length}}
   <div class="table-wrap" tabindex="0" role="region" aria-label="{{t.painel.tabelaRolagem}}">
     <table>
-      <thead><tr><th>Tabela</th><th class="num">Linha</th><th>PK</th><th>Coluna</th><th>Regra</th><th>Motivo</th><th>Estado</th></tr></thead>
+      <thead><tr><th>Tabela</th><th class="num">Linha no arquivo</th><th>Chave de origem</th><th>Coluna</th><th>Regra</th><th>Motivo</th><th>Estado</th></tr></thead>
       <tbody>
         {{#each rejections}}
         <tr>
-          <td class="mono">{{sourceTable}}</td><td class="num">{{rowIndex}}</td><td class="mono">{{sourcePk}}</td><td class="mono">{{columnName}}</td><td class="mono">{{ruleCode}}</td><td>{{reason}}</td><td>{{status}}</td>
+          <td class="mono">{{sourceTable}}</td><td class="num">{{add1 rowIndex}}</td><td class="mono">{{sourcePk}}</td><td class="mono">{{columnName}}</td><td class="mono">{{ruleCode}}</td><td>{{reason}}</td><td>{{statusLabel status}}</td>
         </tr>
         {{/each}}
       </tbody>
@@ -68,6 +69,26 @@
   </div>
   {{else}}
   <p class="muted">Sem rejeições.</p>
+  {{/if}}
+</section>
+
+<section class="panel mt-16">
+  <div class="panel-header"><h2>Alertas de qualidade</h2></div>
+  {{#if alerts.length}}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{t.painel.tabelaRolagem}}">
+    <table>
+      <thead><tr><th>Tabela</th><th class="num">Linha no arquivo</th><th>Chave de origem</th><th>Coluna</th><th>Código</th><th>Mensagem</th><th>Estado</th></tr></thead>
+      <tbody>
+        {{#each alerts}}
+        <tr>
+          <td class="mono">{{sourceTable}}</td><td class="num">{{add1 rowIndex}}</td><td class="mono">{{sourcePk}}</td><td class="mono">{{columnName}}</td><td class="mono">{{code}}</td><td>{{message}}</td><td>{{statusLabel status}}</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted">Sem alertas de qualidade.</p>
   {{/if}}
 </section>
 {{> foot}}

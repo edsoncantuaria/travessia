@@ -67,6 +67,13 @@ async function bootstrap(): Promise<void> {
     const values = args.slice(0, -1);
     return values.some(Boolean);
   });
+  hbs.registerHelper("gt", (...args: unknown[]) => Number(args[0]) > Number(args[1]));
+  hbs.registerHelper("add1", (...args: unknown[]) => Number(args[0]) + 1);
+  hbs.registerHelper("statusLabel", (...args: unknown[]) => {
+    const st = String(args[0] ?? "");
+    const map: Record<string,string> = { completed: "Concluída", running: "Em andamento", failed: "Falhou", ok: "CONFERIDO", partial: "PENDENTE", error: "DIVERGENTE", pendente: "PENDENTE", corrigida: "CORRIGIDA", aberto: "ABERTO", resolvido: "RESOLVIDO" };
+    return map[st] ?? st;
+  });
 
   const config = new DocumentBuilder()
     .setTitle("Travessia")

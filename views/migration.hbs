@@ -3,7 +3,7 @@
   <div>
     <p class="kicker">{{t.painel.execucao}}</p>
     <h1>{{run.sourceFile}}</h1>
-    <p class="lead mono small">{{run.id}} — hash {{shortHash run.sourceHash}}</p>
+    <p class="lead small">{{run.runLabel}} — <span class="mono" title="{{run.sourceHash}}">resumo de origem {{shortHash run.sourceHash}}</span> <span class="mono muted" title="{{run.id}}">({{shortHash run.id}})</span></p>
   </div>
   <div class="row">
     <a class="btn" href="/migrations/{{run.id}}/report">{{t.painel.exportarRelatorio}}</a>
@@ -15,7 +15,7 @@
   <div class="stat"><span class="stat-label">{{t.painel.lidas}}</span><span class="stat-value">{{totalRead}}</span></div>
   <div class="stat"><span class="stat-label">{{t.painel.gravadas}}</span><span class="stat-value">{{totalLoaded}}</span></div>
   <div class="stat"><span class="stat-label">{{t.painel.rejeitadas}}</span><span class="stat-value">{{totalRejected}}</span></div>
-  <div class="stat"><span class="stat-label">Status</span><span class="stat-value" style="font-size:18px">{{run.status}}</span></div>
+  <div class="stat"><span class="stat-label">{{t.painel.status}}</span><span class="stat-value" style="font-size:18px">{{run.statusLabel}}</span></div>
 </div>
 
 <section class="panel mb-16" aria-labelledby="pontes">
@@ -32,7 +32,8 @@
       <div class="bridge-status">
         {{#if (eq status "ok")}}<span class="seal seal-conferido">{{../t.painel.conferido}}</span>{{/if}}
         {{#if (eq status "partial")}}<span class="seal seal-pendente">{{../t.painel.pendente}}</span>{{/if}}
-        {{#if (eq status "error")}}<span class="seal seal-divergente">{{../t.painel.erro}}</span>{{/if}}
+        {{#if (eq status "error")}}<span class="seal seal-divergente">{{../t.painel.divergente}}</span>{{/if}}
+        {{#if rowsAlerted}}<div class="small muted mt-8">{{rowsAlerted}} {{../t.painel.alertasLabel}}</div>{{/if}}
         <div class="mt-8"><a class="btn btn-small" href="/migrations/{{../run.id}}/tables/{{targetTable}}">{{../t.painel.abrir}}</a></div>
       </div>
     </div>
@@ -49,19 +50,28 @@
     <p class="muted">Linhas rejeitadas ficam fora da carga e podem ser corrigidas com trilha de auditoria.</p>
     <p class="mt-8"><a class="btn" href="/migrations/{{run.id}}/rejections">{{t.painel.verRejeicoes}}</a></p>
   </section>
-  <section class="panel" aria-labelledby="divs">
-    <div class="panel-header"><h2 id="divs">{{t.painel.divergencias}}</h2></div>
-    {{#if run.divergences.length}}
-    <ul class="divergence-list">
-      {{#each run.divergences}}
-      <li><span class="mono">{{sourcePk}}</span> — {{detail}}</li>
-      {{/each}}
-    </ul>
-    {{else}}
-    <p class="muted">Nenhuma divergência registrada. Execute a verificação.</p>
-    {{/if}}
+  <section class="panel" aria-labelledby="alertas">
+    <div class="panel-header spread">
+      <h2 id="alertas">{{t.painel.alertasQualidade}}</h2>
+      <a class="btn btn-small" href="/migrations/{{run.id}}/alerts">{{t.painel.verAlertas}}</a>
+    </div>
+    <p class="muted">Linhas carregadas com alerta de qualidade. A correção revalida e mantém trilha.</p>
+    <p class="mt-8"><a class="btn" href="/migrations/{{run.id}}/alerts">{{t.painel.verAlertas}}</a></p>
   </section>
 </div>
+
+<section class="panel mb-16" aria-labelledby="divs">
+  <div class="panel-header"><h2 id="divs">{{t.painel.divergencias}}</h2></div>
+  {{#if run.divergences.length}}
+  <ul class="divergence-list">
+    {{#each run.divergences}}
+    <li><span class="mono">{{sourcePk}}</span> — {{detail}}</li>
+    {{/each}}
+  </ul>
+  {{else}}
+  <p class="muted">Nenhuma divergência registrada na conferência.</p>
+  {{/if}}
+</section>
 
 <section class="panel" aria-labelledby="mes">
   <div class="panel-header"><h2 id="mes">Total por mês (vendas carregadas)</h2></div>
