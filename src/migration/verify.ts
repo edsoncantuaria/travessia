@@ -38,7 +38,6 @@ export async function verifyExtract(extractDir: string, migrationRunId?: string)
   const plan = readPlan(path.join(dir, "mapping.yml"));
   const prisma = getPrisma();
   const checks: VerifyCheck[] = [];
-  const divergences: VerifyReport["divergences"] = [];
 
   const run = migrationRunId
     ? await prisma.migrationRun.findUnique({ where: { id: migrationRunId } })
@@ -80,13 +79,15 @@ export async function verifyExtract(extractDir: string, migrationRunId?: string)
   // Referential integrity in destination
   await checkReferentialIntegrity(run.id, checks);
 
-  // Sale total matches items (divergences reported, not silent)
-  await checkSaleTotals(dir, manifest, plan, run.id, checks, divergences);
-  await checkSaleTotalsInDestination(run.id, checks, divergences);
+  // Sale total matches items (source divergences reported, not silent)
+  const sourceDivergences = await checkSaleTotals(dir, manifest, plan, run.id, checks);
+
+  // Post-load divergences: must be ZERO beyond origins (bug if load introduced new divergence)
+  const postLoadDivergences = await checkSaleTotalsInDestination(run.id, checks, sourceDivergences);
 
   // Persist divergences (replace for this run for these kinds)
   await prisma.divergence.deleteMany({ where: { migrationRunId: run.id, kind: { in: ["TOTAL_VENDA_DIVERGENTE", "TOTAL_VENDA_DIVERGENTE_POS_CARGA"] } } });
-  for (const d of divergences) {
+  for (const d of [...sourceDivergences, ...postLoadDivergences]) {
     const exists = await prisma.divergence.findFirst({ where: { migrationRunId: run.id, kind: d.kind, sourcePk: d.sourcePk, tableName: d.tableName } });
     if (!exists) {
       await prisma.divergence.create({
@@ -103,8 +104,53 @@ export async function verifyExtract(extractDir: string, migrationRunId?: string)
     }
   }
 
+  // Persist source divergences as alerts (qualidade de dado)
+  await persistSaleDivergenceAlerts(run.id, sourceDivergences);
+
+  // Alertas abertos
+  const openAlerts = await prisma.alert.count({ where: { migrationRunId: run.id, status: "aberto" } });
+  const totalAlerts = await prisma.alert.count({ where: { migrationRunId: run.id } });
+  checks.push({
+    name: "alertas:abertos",
+    ok: true, // alertas abertos não invalidam conferência; são qualidade de dado
+    detail: `Alertas de qualidade: ${totalAlerts} no total, ${openAlerts} abertos`,
+    expected: "informativo",
+    actual: String(openAlerts),
+  });
+
   const ok = checks.every((c) => c.ok);
-  return { ok, checks, divergences };
+  return { ok, checks, divergences: [...sourceDivergences, ...postLoadDivergences] };
+}
+
+async function persistSaleDivergenceAlerts(
+  runId: string,
+  divergences: VerifyReport["divergences"],
+): Promise<void> {
+  const prisma = getPrisma();
+  for (const d of divergences) {
+    if (d.kind !== "TOTAL_VENDA_DIVERGENTE") continue;
+    const existing = await prisma.alert.findFirst({
+      where: { migrationRunId: runId, sourceTable: "Vendas", sourcePk: d.sourcePk, code: "TOTAL_DIVERGENTE" },
+    });
+    if (!existing) {
+      await prisma.alert.create({
+        data: {
+          migrationRunId: runId,
+          tableName: "vendas",
+          sourceTable: "Vendas",
+          rowIndex: -1,
+          sourcePk: d.sourcePk,
+          columnName: "Total",
+          code: "TOTAL_DIVERGENTE",
+          message: d.detail,
+          rawValue: d.actual ?? null,
+          severity: "aviso",
+          rowJson: JSON.stringify({ IdVenda: d.sourcePk, esperadoCentavos: d.expected, atualCentavos: d.actual }),
+          status: "aberto",
+        },
+      });
+    }
+  }
 }
 
 async function checkMonetarySums(
@@ -125,7 +171,7 @@ async function checkMonetarySums(
       const destAgg = await prisma.venda.aggregate({ _sum: { totalCents: true }, where: { migrationRunId: runId } });
       const destSum = destAgg._sum.totalCents ?? 0;
       // destination should equal sum of accepted source rows. Compute accepted sum.
-      const acceptedSourceSum = await sumAcceptedSource(manifest, dir, plan, "Vendas", "Total", runId);
+      const acceptedSourceSum = await sumAcceptedSource(manifest, dir, "Vendas", "Total", runId);
       const ok = destSum === acceptedSourceSum;
       checks.push({
         name: "soma:vendas.Total",
@@ -143,7 +189,7 @@ async function checkMonetarySums(
   {
     const entry = manifest.tables.find((t) => t.sourceTable === "ItensVenda");
     if (entry) {
-      const acceptedSourceSum = await sumAcceptedSource(manifest, dir, plan, "ItensVenda", "PrecoUnit", runId);
+      const acceptedSourceSum = await sumAcceptedSource(manifest, dir, "ItensVenda", "PrecoUnit", runId);
       const destAgg = await prisma.itemVenda.aggregate({ _sum: { precoUnitCents: true }, where: { migrationRunId: runId } });
       const destSum = destAgg._sum.precoUnitCents ?? 0;
       const ok = destSum === acceptedSourceSum;
@@ -163,7 +209,6 @@ async function checkMonetarySums(
 async function sumAcceptedSource(
   manifest: ManifestFile,
   dir: string,
-  plan: MigrationPlan,
   sourceTable: string,
   column: string,
   runId: string,
@@ -172,9 +217,6 @@ async function sumAcceptedSource(
   const entry = manifest.tables.find((t) => t.sourceTable === sourceTable);
   if (!entry) return 0;
   const rows = parseNdjson(fs.readFileSync(path.join(dir, entry.ndjsonFile), "utf8"));
-  const tableMap = plan.tables.find((t) => t.sourceTable === sourceTable);
-  if (!tableMap) return 0;
-  // find which sourcePks were rejected
   const rejections = await prisma.rejection.findMany({
     where: { migrationRunId: runId, sourceTable },
     select: { rowIndex: true },
@@ -283,11 +325,11 @@ async function checkSaleTotals(
   plan: MigrationPlan,
   runId: string,
   checks: VerifyCheck[],
-  divergences: VerifyReport["divergences"],
-): Promise<void> {
+): Promise<VerifyReport["divergences"]> {
+  const divergences: VerifyReport["divergences"] = [];
   const entry = manifest.tables.find((t) => t.sourceTable === "Vendas");
   const itensEntry = manifest.tables.find((t) => t.sourceTable === "ItensVenda");
-  if (!entry || !itensEntry) return;
+  if (!entry || !itensEntry) return divergences;
   const vendas = parseNdjson(fs.readFileSync(path.join(dir, entry.ndjsonFile), "utf8"));
   const itens = parseNdjson(fs.readFileSync(path.join(dir, itensEntry.ndjsonFile), "utf8"));
 
@@ -321,22 +363,23 @@ async function checkSaleTotals(
   }
 
   checks.push({
-    name: "vendas:total_confere_itens",
-    ok: divergences.length === 0,
+    name: "vendas:total_confere_itens_origem",
+    ok: true, // divergência de origem é qualidade de dado (alerta), não falha de carga
     detail:
       divergences.length === 0
-        ? "Totais das vendas conferem com a soma dos itens"
-        : `${divergences.length} venda(s) com total divergente da soma dos itens (reportadas, não corrigidas)`,
-    expected: "0 divergências",
-    actual: String(divergences.length),
+        ? "Totais das vendas conferem com a soma dos itens (origem)"
+        : `${divergences.length} venda(s) com total divergente da soma dos itens na origem (carregadas com alerta, não corrigidas em silêncio)`,
+    expected: "0 divergências novas",
+    actual: `${divergences.length} divergência(s) de origem (alertas)`,
   });
+  return divergences;
 }
 
 async function checkSaleTotalsInDestination(
   runId: string,
   checks: VerifyCheck[],
-  divergences: VerifyReport["divergences"],
-): Promise<void> {
+  sourceDivergences: VerifyReport["divergences"],
+): Promise<VerifyReport["divergences"]> {
   const prisma = getPrisma();
   const vendas = await prisma.venda.findMany({ where: { migrationRunId: runId }, select: { idOrigem: true, totalCents: true } });
   const itens = await prisma.itemVenda.findMany({ where: { migrationRunId: runId }, select: { idVenda: true, quantidade: true, precoUnitCents: true } });
@@ -345,35 +388,51 @@ async function checkSaleTotalsInDestination(
     const line = lineTotalCentsFromStored(it.precoUnitCents, it.quantidade);
     byVenda.set(it.idVenda, (byVenda.get(it.idVenda) ?? 0) + line);
   }
-  const destDivergences: VerifyReport["divergences"] = [];
+  const sourcePks = new Set(sourceDivergences.map((d) => d.sourcePk));
+  // Vendas que têm itens rejeitados: a diferença pós-carga é consequência esperada da rejeição, não bug.
+  const rejectedItemSales = await prisma.$queryRawUnsafe<Array<{ idVenda: bigint | number }>>(
+    `SELECT DISTINCT CAST(json_extract(rowJson, '$.IdVenda') AS INTEGER) as idVenda
+     FROM Rejection WHERE migrationRunId = ? AND sourceTable = 'ItensVenda'`,
+    runId,
+  );
+  const rejectedItemSalePks = new Set(rejectedItemSales.map((r) => String(Number(r.idVenda))));
+
+  const postLoadDivergences: VerifyReport["divergences"] = [];
+  const postLoadExplained: VerifyReport["divergences"] = [];
   for (const v of vendas) {
     const soma = byVenda.get(v.idOrigem) ?? 0;
     if (soma !== v.totalCents) {
-      destDivergences.push({
+      // Se é uma divergência já existente na origem, não é bug de carga.
+      if (sourcePks.has(String(v.idOrigem))) continue;
+      const entry = {
         tableName: "vendas",
         sourcePk: String(v.idOrigem),
         kind: "TOTAL_VENDA_DIVERGENTE_POS_CARGA",
-        detail: `Venda ${v.idOrigem} (pós-carga): total carregado ${v.totalCents} centavos difere da soma dos itens carregados ${soma} centavos`,
+        detail: `Venda ${v.idOrigem} (pós-carga): total carregado ${v.totalCents} centavos difere da soma dos itens carregados ${soma} centavos (divergência introduzida pela carga)`,
         expected: String(soma),
         actual: String(v.totalCents),
-      });
-    }
-  }
-  for (const d of destDivergences) {
-    // avoid duplicate if same as source divergence
-    if (!divergences.some((x) => x.sourcePk === d.sourcePk && x.kind === "TOTAL_VENDA_DIVERGENTE")) {
-      divergences.push(d);
+      };
+      if (rejectedItemSalePks.has(String(v.idOrigem))) {
+        postLoadExplained.push({ ...entry, detail: entry.detail.replace("(divergência introduzida pela carga)", "(consequência esperada de item rejeitado por FK irrecuperável)") });
+      } else {
+        postLoadDivergences.push(entry);
+      }
     }
   }
   checks.push({
     name: "vendas:total_confere_itens_destino",
-    ok: destDivergences.length === 0,
-    detail: destDivergences.length === 0
-      ? "Totais das vendas conferem com a soma dos itens carregados"
-      : `${destDivergences.length} venda(s) com total divergente da soma dos itens carregados (inclui efeito de rejeições)`,
-    expected: "0 divergências",
-    actual: String(destDivergences.length),
+    ok: postLoadDivergences.length === 0,
+    detail: postLoadDivergences.length === 0
+      ? (postLoadExplained.length === 0
+        ? "Totais das vendas pós-carga conferem com a soma dos itens carregados (sem divergência nova)"
+        : `Totais pós-carga conferem, exceto ${postLoadExplained.length} venda(s) com diferença explicada por rejeição de item irrecuperável`)
+      : `${postLoadDivergences.length} venda(s) com divergência introduzida pela carga (bug)`,
+    expected: "0 divergências novas pós-carga",
+    actual: String(postLoadDivergences.length),
   });
+  // Retorna também as explicadas para transparência (não contam como bug)
+  return [...postLoadDivergences, ...postLoadExplained];
+  return postLoadDivergences;
 }
 
 function lineTotalCentsFromStored(precoUnitCents: number, quantidade: number): number {

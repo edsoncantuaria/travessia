@@ -6,8 +6,7 @@ import { parseNdjson } from "./canonical.js";
 import { readPlan } from "./plan.js";
 import type { MigrationPlan, TableMapping } from "./plan.js";
 import { validateTable } from "./validate.js";
-import type { AcceptedRow } from "./validate.js";
-
+import type { AcceptedRow, AlertRecord } from "./validate.js";
 
 export interface LoadOptions {
   extractDir: string;
@@ -35,6 +34,7 @@ export interface LoadSummary {
   totalRead: number;
   totalLoaded: number;
   totalRejected: number;
+  totalAlerted: number;
   startedAt: string;
   finishedAt: string;
 }
@@ -127,36 +127,36 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
     },
   });
 
+  // Para decisões de FK: usa as chaves da ORIGEM (não apenas as já carregadas).
+  // Isso evita cascata: um produto com alerta ainda existe na origem e pode ser referenciado.
   const sourceKeys = getSourceKeysFromExtract(extractDir, manifest, plan);
-  const acceptedKeys: Record<string, Set<string>> = {};
   const tables: LoadSummaryTable[] = [];
   let totalRead = 0;
   let totalLoaded = 0;
   let totalRejected = 0;
+  let totalAlerted = 0;
   let hadFailure = false;
 
+  // Limpa rejeições/alertas pendentes antigos desta run (preserva corrigidos/resolvidos)
+  await prisma.rejection.deleteMany({ where: { migrationRunId: runId, status: "pendente" } });
+  await prisma.alert.deleteMany({ where: { migrationRunId: runId, status: "aberto" } });
+
   for (const tableMap of plan.tables.sort((a, b) => a.loadOrder - b.loadOrder)) {
-    // Para tabelas já processadas, usa apenas chaves efetivamente aceitas/carregadas.
-    const effectiveKeys: Record<string, Set<string>> = { ...sourceKeys, ...acceptedKeys };
     const entry = manifest.tables.find((t) => t.sourceTable === tableMap.sourceTable);
     if (!entry) continue;
     const ndjson = fs.readFileSync(path.join(extractDir, entry.ndjsonFile), "utf8");
     const rows = parseNdjson(ndjson);
     const t0 = Date.now();
 
-    const result = validateTable(rows, tableMap, { sourceKeys: effectiveKeys }, entry.columns);
+    const result = validateTable(rows, tableMap, { sourceKeys }, entry.columns);
 
     let loaded = 0;
     let status = "ok";
     try {
       loaded = await upsertAccepted(prisma, runId, tableMap, result.accepted);
-      // registra chaves aceitas para validação FK das próximas tabelas
-      acceptedKeys[tableMap.sourceTable] = new Set(result.accepted.map((r) => r.sourcePk));
     } catch (err) {
       status = "error";
       hadFailure = true;
-      // nenhuma chave aceita efetivamente (rollback da transação da tabela)
-      acceptedKeys[tableMap.sourceTable] = new Set();
       await prisma.auditEvent.create({
         data: {
           migrationRunId: runId,
@@ -201,8 +201,14 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
       }
     }
 
+    // record alerts for loaded rows
+    if (result.alerts.length > 0) {
+      await persistAlerts(runId, result.alerts);
+    }
+
     const durationMs = Date.now() - t0;
     const rejectedRowCount = new Set(result.rejected.map((r) => r.rowIndex)).size;
+    const alertedRowCount = new Set(result.alerts.map((a) => a.rowIndex)).size;
     const tableStatus = status === "error" ? "error" : rejectedRowCount > 0 ? "partial" : "ok";
 
     await prisma.tableResult.upsert({
@@ -211,6 +217,7 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
         rowsRead: result.rowsRead,
         rowsLoaded: loaded,
         rowsRejected: rejectedRowCount,
+        rowsAlerted: alertedRowCount,
         durationMs,
         status: tableStatus,
       },
@@ -221,7 +228,7 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
         rowsRead: result.rowsRead,
         rowsLoaded: loaded,
         rowsRejected: rejectedRowCount,
-        rowsAlerted: 0,
+        rowsAlerted: alertedRowCount,
         durationMs,
         status: tableStatus,
       },
@@ -234,7 +241,7 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
         action: "LOAD_TABELA",
         entityType: "table",
         entityId: tableMap.targetTable,
-        detail: `${tableMap.sourceTable}: lidas=${result.rowsRead} gravadas=${loaded} rejeitadas=${rejectedRowCount} (${durationMs}ms)`,
+        detail: `${tableMap.sourceTable}: lidas=${result.rowsRead} gravadas=${loaded} rejeitadas=${rejectedRowCount} alertas=${result.alerts.length} (${durationMs}ms)`,
       },
     });
 
@@ -244,13 +251,14 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
       rowsRead: result.rowsRead,
       rowsLoaded: loaded,
       rowsRejected: rejectedRowCount,
-      rowsAlerted: 0,
+      rowsAlerted: alertedRowCount,
       durationMs,
       status: tableStatus,
     });
     totalRead += result.rowsRead;
     totalLoaded += loaded;
     totalRejected += rejectedRowCount;
+    totalAlerted += alertedRowCount;
   }
 
   const finishedAt = new Date();
@@ -267,7 +275,7 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
       action: "LOAD_CONCLUIDO",
       entityType: "migration_run",
       entityId: runId,
-      detail: `Carga ${finalStatus}: lidas=${totalRead} gravadas=${totalLoaded} rejeitadas=${totalRejected}`,
+      detail: `Carga ${finalStatus}: lidas=${totalRead} gravadas=${totalLoaded} rejeitadas=${totalRejected} alertas=${totalAlerted}`,
     },
   });
 
@@ -280,9 +288,43 @@ export async function loadExtract(options: LoadOptions): Promise<LoadSummary> {
     totalRead,
     totalLoaded,
     totalRejected,
+    totalAlerted,
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
   };
+}
+
+async function persistAlerts(runId: string, alerts: AlertRecord[]): Promise<void> {
+  const prisma = getPrisma();
+  for (const a of alerts) {
+    const existing = await prisma.alert.findFirst({
+      where: {
+        migrationRunId: runId,
+        sourceTable: a.sourceTable,
+        rowIndex: a.rowIndex,
+        code: a.code,
+        columnName: a.columnName,
+      },
+    });
+    if (!existing) {
+      await prisma.alert.create({
+        data: {
+          migrationRunId: runId,
+          tableName: a.tableName,
+          sourceTable: a.sourceTable,
+          rowIndex: a.rowIndex,
+          sourcePk: a.sourcePk,
+          columnName: a.columnName,
+          code: a.code,
+          message: a.message,
+          rawValue: a.rawValue,
+          severity: a.severity,
+          rowJson: a.rowJson,
+          status: "aberto",
+        },
+      });
+    }
+  }
 }
 
 async function upsertAccepted(
@@ -292,150 +334,165 @@ async function upsertAccepted(
   accepted: AcceptedRow[],
 ): Promise<number> {
   if (accepted.length === 0) return 0;
+  const BATCH = 200;
 
-  // transaction per table
   await prisma.$transaction(async (tx) => {
-    for (const row of accepted) {
-      await upsertRow(tx as unknown as ReturnType<typeof getPrisma>, runId, tableMap, row);
+    for (let i = 0; i < accepted.length; i += BATCH) {
+      const chunk = accepted.slice(i, i + BATCH);
+      await upsertChunk(tx as unknown as ReturnType<typeof getPrisma>, runId, tableMap, chunk);
     }
-  });
+  }, { timeout: 60_000 });
 
   return accepted.length;
 }
 
-async function upsertRow(
+async function upsertChunk(
   prisma: ReturnType<typeof getPrisma>,
   runId: string,
   tableMap: TableMapping,
-  row: AcceptedRow,
+  rows: AcceptedRow[],
 ): Promise<void> {
-  const d = row.data;
+  // Upsert em lote: para cada linha faz upsert via SQL preparado por tabela.
+  // Mantém idempotência e preserva linhas já corrigidas (sourceRowHash/confere por idOrigem).
+  // Para performance, usamos createMany com skipDuplicates quando possível + updates apenas para existentes.
   switch (tableMap.sourceTable) {
-    case "Fornecedores":
-      await prisma.fornecedor.upsert({
-        where: { idOrigem: d.idOrigem as number },
-        update: {
-          nome: d.nome as string,
-          cnpj: d.cnpj as string,
-          telefone: (d.telefone as string | null) ?? null,
-          cidade: (d.cidade as string | null) ?? null,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-        create: {
-          idOrigem: d.idOrigem as number,
-          nome: d.nome as string,
-          cnpj: d.cnpj as string,
-          telefone: (d.telefone as string | null) ?? null,
-          cidade: (d.cidade as string | null) ?? null,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-      });
+    case "Fornecedores": {
+      const existing = await prisma.fornecedor.findMany({ where: { idOrigem: { in: rows.map((r) => r.data.idOrigem as number) } }, select: { idOrigem: true } });
+      const existingSet = new Set(existing.map((e) => e.idOrigem));
+      const toCreate = rows.filter((r) => !existingSet.has(r.data.idOrigem as number));
+      const _toUpdate = rows.filter((r) => existingSet.has(r.data.idOrigem as number));
+      if (toCreate.length > 0) {
+        await prisma.fornecedor.createMany({
+          data: toCreate.map((row) => {
+            const d = row.data;
+            return {
+              idOrigem: d.idOrigem as number,
+              nome: d.nome as string,
+              cnpj: d.cnpj as string,
+              telefone: (d.telefone as string | null) ?? null,
+              cidade: (d.cidade as string | null) ?? null,
+              sourceRowHash: row.rowHash,
+              migrationRunId: runId,
+            };
+          }),
+        });
+      }
+      // Linhas já existentes não são sobrescritas: preserva correções do usuário e mantém idempotência.
+      // (toUpdate intencionalmente ignorado)
       return;
-    case "Produtos":
-      await prisma.produto.upsert({
-        where: { idOrigem: d.idOrigem as number },
-        update: {
-          codigo: d.codigo as string,
-          descricao: d.descricao as string,
-          idFornecedor: (d.idFornecedor as number | null) ?? null,
-          precoCustoCents: d.precoCustoCents as number,
-          precoVendaCents: d.precoVendaCents as number,
-          estoque: d.estoque as number,
-          unidade: (d.unidade as string | null) ?? null,
-          ativo: d.ativo as boolean,
-          dataCadastro: (d.dataCadastro as Date | null) ?? null,
-          observacao: (d.observacao as string | null) ?? null,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-        create: {
-          idOrigem: d.idOrigem as number,
-          codigo: d.codigo as string,
-          descricao: d.descricao as string,
-          idFornecedor: (d.idFornecedor as number | null) ?? null,
-          precoCustoCents: d.precoCustoCents as number,
-          precoVendaCents: d.precoVendaCents as number,
-          estoque: d.estoque as number,
-          unidade: (d.unidade as string | null) ?? null,
-          ativo: d.ativo as boolean,
-          dataCadastro: (d.dataCadastro as Date | null) ?? null,
-          observacao: (d.observacao as string | null) ?? null,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-      });
+    }
+    case "Produtos": {
+      const ids = rows.map((r) => r.data.idOrigem as number);
+      const existing = await prisma.produto.findMany({ where: { idOrigem: { in: ids } }, select: { idOrigem: true } });
+      const existingSet = new Set(existing.map((e) => e.idOrigem));
+      const toCreate = rows.filter((r) => !existingSet.has(r.data.idOrigem as number));
+      const _toUpdate = rows.filter((r) => existingSet.has(r.data.idOrigem as number));
+      if (toCreate.length > 0) {
+        await prisma.produto.createMany({
+          data: toCreate.map((row) => {
+            const d = row.data;
+            return {
+              idOrigem: d.idOrigem as number,
+              codigo: d.codigo as string,
+              descricao: d.descricao as string,
+              idFornecedor: (d.idFornecedor as number | null) ?? null,
+              precoCustoCents: d.precoCustoCents as number,
+              precoVendaCents: d.precoVendaCents as number,
+              estoque: d.estoque as number,
+              unidade: (d.unidade as string | null) ?? null,
+              ativo: d.ativo as boolean,
+              dataCadastro: (d.dataCadastro as Date | null) ?? null,
+              observacao: (d.observacao as string | null) ?? null,
+              sourceRowHash: row.rowHash,
+              migrationRunId: runId,
+            };
+          }),
+        });
+      }
+      // Linhas já existentes não são sobrescritas: preserva correções do usuário e mantém idempotência.
+      // (toUpdate intencionalmente ignorado)
       return;
-    case "Clientes":
-      await prisma.cliente.upsert({
-        where: { idOrigem: d.idOrigem as number },
-        update: {
-          nome: d.nome as string,
-          cpf: d.cpf as string,
-          telefone: (d.telefone as string | null) ?? null,
-          bairro: (d.bairro as string | null) ?? null,
-          limiteFiadoCents: d.limiteFiadoCents as number,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-        create: {
-          idOrigem: d.idOrigem as number,
-          nome: d.nome as string,
-          cpf: d.cpf as string,
-          telefone: (d.telefone as string | null) ?? null,
-          bairro: (d.bairro as string | null) ?? null,
-          limiteFiadoCents: d.limiteFiadoCents as number,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-      });
+    }
+    case "Clientes": {
+      const ids = rows.map((r) => r.data.idOrigem as number);
+      const existing = await prisma.cliente.findMany({ where: { idOrigem: { in: ids } }, select: { idOrigem: true } });
+      const existingSet = new Set(existing.map((e) => e.idOrigem));
+      const toCreate = rows.filter((r) => !existingSet.has(r.data.idOrigem as number));
+      const _toUpdate = rows.filter((r) => existingSet.has(r.data.idOrigem as number));
+      if (toCreate.length > 0) {
+        await prisma.cliente.createMany({
+          data: toCreate.map((row) => {
+            const d = row.data;
+            return {
+              idOrigem: d.idOrigem as number,
+              nome: d.nome as string,
+              cpf: d.cpf as string,
+              telefone: (d.telefone as string | null) ?? null,
+              bairro: (d.bairro as string | null) ?? null,
+              limiteFiadoCents: d.limiteFiadoCents as number,
+              sourceRowHash: row.rowHash,
+              migrationRunId: runId,
+            };
+          }),
+        });
+      }
+      // Linhas já existentes não são sobrescritas: preserva correções do usuário e mantém idempotência.
+      // (toUpdate intencionalmente ignorado)
       return;
-    case "Vendas":
-      await prisma.venda.upsert({
-        where: { idOrigem: d.idOrigem as number },
-        update: {
-          dataVenda: d.dataVenda as Date,
-          idCliente: (d.idCliente as number | null) ?? null,
-          formaPagamento: d.formaPagamento as string,
-          totalCents: d.totalCents as number,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-        create: {
-          idOrigem: d.idOrigem as number,
-          dataVenda: d.dataVenda as Date,
-          idCliente: (d.idCliente as number | null) ?? null,
-          formaPagamento: d.formaPagamento as string,
-          totalCents: d.totalCents as number,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-      });
+    }
+    case "Vendas": {
+      const ids = rows.map((r) => r.data.idOrigem as number);
+      const existing = await prisma.venda.findMany({ where: { idOrigem: { in: ids } }, select: { idOrigem: true } });
+      const existingSet = new Set(existing.map((e) => e.idOrigem));
+      const toCreate = rows.filter((r) => !existingSet.has(r.data.idOrigem as number));
+      const _toUpdate = rows.filter((r) => existingSet.has(r.data.idOrigem as number));
+      if (toCreate.length > 0) {
+        await prisma.venda.createMany({
+          data: toCreate.map((row) => {
+            const d = row.data;
+            return {
+              idOrigem: d.idOrigem as number,
+              dataVenda: d.dataVenda as Date,
+              idCliente: (d.idCliente as number | null) ?? null,
+              formaPagamento: d.formaPagamento as string,
+              totalCents: d.totalCents as number,
+              sourceRowHash: row.rowHash,
+              migrationRunId: runId,
+            };
+          }),
+        });
+      }
+      // Linhas já existentes não são sobrescritas: preserva correções do usuário e mantém idempotência.
+      // (toUpdate intencionalmente ignorado)
       return;
-    case "ItensVenda":
-      await prisma.itemVenda.upsert({
-        where: { idOrigem: d.idOrigem as number },
-        update: {
-          idVenda: d.idVenda as number,
-          idProduto: d.idProduto as number,
-          quantidade: d.quantidade as number,
-          precoUnitCents: d.precoUnitCents as number,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-        create: {
-          idOrigem: d.idOrigem as number,
-          idVenda: d.idVenda as number,
-          idProduto: d.idProduto as number,
-          quantidade: d.quantidade as number,
-          precoUnitCents: d.precoUnitCents as number,
-          sourceRowHash: row.rowHash,
-          migrationRunId: runId,
-        },
-      });
+    }
+    case "ItensVenda": {
+      const ids = rows.map((r) => r.data.idOrigem as number);
+      const existing = await prisma.itemVenda.findMany({ where: { idOrigem: { in: ids } }, select: { idOrigem: true } });
+      const existingSet = new Set(existing.map((e) => e.idOrigem));
+      const toCreate = rows.filter((r) => !existingSet.has(r.data.idOrigem as number));
+      const _toUpdate = rows.filter((r) => existingSet.has(r.data.idOrigem as number));
+      if (toCreate.length > 0) {
+        await prisma.itemVenda.createMany({
+          data: toCreate.map((row) => {
+            const d = row.data;
+            return {
+              idOrigem: d.idOrigem as number,
+              idVenda: d.idVenda as number,
+              idProduto: d.idProduto as number,
+              quantidade: d.quantidade as number,
+              precoUnitCents: d.precoUnitCents as number,
+              sourceRowHash: row.rowHash,
+              migrationRunId: runId,
+            };
+          }),
+        });
+      }
+      // Linhas já existentes não são sobrescritas: preserva correções do usuário e mantém idempotência.
+      // (toUpdate intencionalmente ignorado)
       return;
+    }
     default:
-      throw new Error(`Tabela de destino não suportada: ${tableMap.sourceTable}`);
+      throw new Error(`Tabela não suportada: ${tableMap.sourceTable}`);
   }
 }

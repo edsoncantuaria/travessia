@@ -5,7 +5,7 @@ import { getPrisma } from "./db.js";
 import { extractAccess } from "./extract.js";
 import { loadExtract } from "./load.js";
 import { verifyExtract } from "./verify.js";
-import { applyCorrection } from "./correct.js";
+import { applyCorrection, applyAlertCorrection } from "./correct.js";
 import { inspectAccess } from "./access-reader.js";
 
 @Injectable()
@@ -17,14 +17,14 @@ export class MigrationService {
   async listRuns() {
     return this.prisma().migrationRun.findMany({
       orderBy: { startedAt: "desc" },
-      include: { tableResults: { orderBy: { tableName: "asc" } }, _count: { select: { rejections: true, auditEvents: true, divergences: true } } },
+      include: { tableResults: { orderBy: { tableName: "asc" } }, _count: { select: { rejections: true, alerts: true, auditEvents: true, divergences: true } } },
     });
   }
 
   async getRun(id: string) {
     return this.prisma().migrationRun.findUnique({
       where: { id },
-      include: { tableResults: { orderBy: { tableName: "asc" } }, divergences: { orderBy: { id: "asc" } } },
+      include: { tableResults: { orderBy: { tableName: "asc" } }, divergences: { orderBy: { id: "asc" } }, _count: { select: { rejections: true, alerts: true, auditEvents: true, divergences: true } } },
     });
   }
 
@@ -107,6 +107,29 @@ export class MigrationService {
     return applyCorrection(input);
   }
 
+  async getAlerts(runId: string, filters: { tableName?: string; status?: string; code?: string; q?: string; page: number; pageSize: number }) {
+    const where = {
+      migrationRunId: runId,
+      ...(filters.tableName ? { sourceTable: filters.tableName } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.code ? { code: filters.code } : {}),
+      ...(filters.q ? { OR: [{ message: { contains: filters.q } }, { rawValue: { contains: filters.q } }, { sourcePk: { contains: filters.q } }] } : {}),
+    };
+    const [total, rows] = await Promise.all([
+      this.prisma().alert.count({ where }),
+      this.prisma().alert.findMany({ where, orderBy: [{ sourceTable: "asc" }, { rowIndex: "asc" }], skip: (filters.page - 1) * filters.pageSize, take: filters.pageSize, include: { corrections: { orderBy: { createdAt: "asc" } } } }),
+    ]);
+    return { total, rows };
+  }
+
+  async getAlert(id: number) {
+    return this.prisma().alert.findUnique({ where: { id }, include: { corrections: { orderBy: { createdAt: "asc" } }, migrationRun: true } });
+  }
+
+  async correctAlert(input: { alertId: number; fieldName: string; newValue: string; reason: string; actor: string }) {
+    return applyAlertCorrection(input);
+  }
+
   async listAudit(runId: string, page: number, pageSize: number) {
     const where = { migrationRunId: runId };
     const [total, rows] = await Promise.all([
@@ -119,14 +142,15 @@ export class MigrationService {
   async getVerifyReport(runId: string) {
     const run = await this.prisma().migrationRun.findUnique({
       where: { id: runId },
-      include: { tableResults: true, divergences: true },
+      include: { tableResults: true, divergences: true, _count: { select: { alerts: true, rejections: true } } },
     });
     if (!run) return null;
+    const openAlerts = await this.prisma().alert.count({ where: { migrationRunId: runId, status: "aberto" } });
     // Relatório leve baseado no estado gravado (sem recomputar verify completo).
     const checks = run.tableResults.map((tr) => ({
       name: `contagem:${tr.sourceTable}`,
       ok: tr.rowsRead === tr.rowsLoaded + tr.rowsRejected,
-      detail: `lidas=${tr.rowsRead} gravadas=${tr.rowsLoaded} rejeitadas=${tr.rowsRejected}`,
+      detail: `lidas=${tr.rowsRead} gravadas=${tr.rowsLoaded} rejeitadas=${tr.rowsRejected} alertas=${tr.rowsAlerted}`,
     }));
     const refDivs = run.divergences.filter((d) => d.kind === "FK_ORFA_DESTINO");
     checks.push({
@@ -134,7 +158,19 @@ export class MigrationService {
       ok: refDivs.length === 0,
       detail: refDivs.length === 0 ? "Sem órfãos" : `${refDivs.length} órfãos no destino`,
     });
-    return { ok: checks.every((c) => c.ok) && run.divergences.length === 0, checks, divergences: run.divergences };
+    const postLoad = run.divergences.filter((d) => d.kind === "TOTAL_VENDA_DIVERGENTE_POS_CARGA");
+    checks.push({
+      name: "pos_carga_sem_divergencia_nova",
+      ok: postLoad.length === 0,
+      detail: postLoad.length === 0 ? "Sem divergência nova pós-carga" : `${postLoad.length} divergência(s) nova(s) pós-carga`,
+    });
+    checks.push({
+      name: "alertas:abertos",
+      ok: true,
+      detail: `Alertas de qualidade: ${run._count.alerts} no total, ${openAlerts} abertos`,
+    });
+    const sourceDivs = run.divergences.filter((d) => d.kind === "TOTAL_VENDA_DIVERGENTE");
+    return { ok: checks.every((c) => c.ok), checks, divergences: run.divergences, openAlerts, totalAlerts: run._count.alerts, sourceDivergences: sourceDivs.length, postLoadDivergences: postLoad.length };
   }
 
   async getMonthlyTotals(runId: string) {

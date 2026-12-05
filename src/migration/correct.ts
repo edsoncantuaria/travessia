@@ -15,10 +15,19 @@ export interface CorrectionInput {
 
 export interface CorrectionResult {
   ok: boolean;
-  rejectionId: number;
+  rejectionId?: number;
+  alertId?: number;
   status: "corrigida" | "rejeitada";
   message: string;
   correctionId?: number;
+}
+
+export interface AlertCorrectionInput {
+  alertId: number;
+  fieldName: string;
+  newValue: string;
+  reason: string;
+  actor: string;
 }
 
 function parseMaybeNumber(value: string): unknown {
@@ -29,6 +38,49 @@ function parseMaybeNumber(value: string): unknown {
   if (/^-?\d+$/.test(value)) return Number(value);
   if (/^-?\d+\.\d+$/.test(value)) return Number(value);
   return value;
+}
+
+async function loadPlanForRun(run: { mappingJson: string | null }, extractDir?: string): Promise<MigrationPlan | null> {
+  if (run.mappingJson) return JSON.parse(run.mappingJson) as MigrationPlan;
+  if (extractDir) return readPlan(path.join(path.resolve(extractDir), "mapping.yml"));
+  return null;
+}
+
+async function buildContextFromDb(plan: MigrationPlan): Promise<{ sourceKeys: Record<string, Set<string>> }> {
+  const prisma = getPrisma();
+  const sourceKeys: Record<string, Set<string>> = {};
+  for (const t of plan.tables) {
+    const set = new Set<string>();
+    switch (t.sourceTable) {
+      case "Fornecedores": {
+        const rows = await prisma.fornecedor.findMany({ select: { idOrigem: true } });
+        for (const r of rows) set.add(String(r.idOrigem));
+        break;
+      }
+      case "Produtos": {
+        const rows = await prisma.produto.findMany({ select: { idOrigem: true } });
+        for (const r of rows) set.add(String(r.idOrigem));
+        break;
+      }
+      case "Clientes": {
+        const rows = await prisma.cliente.findMany({ select: { idOrigem: true } });
+        for (const r of rows) set.add(String(r.idOrigem));
+        break;
+      }
+      case "Vendas": {
+        const rows = await prisma.venda.findMany({ select: { idOrigem: true } });
+        for (const r of rows) set.add(String(r.idOrigem));
+        break;
+      }
+      case "ItensVenda": {
+        const rows = await prisma.itemVenda.findMany({ select: { idOrigem: true } });
+        for (const r of rows) set.add(String(r.idOrigem));
+        break;
+      }
+    }
+    sourceKeys[t.sourceTable] = set;
+  }
+  return { sourceKeys };
 }
 
 export async function applyCorrection(input: CorrectionInput, extractDir?: string): Promise<CorrectionResult> {
@@ -44,33 +96,20 @@ export async function applyCorrection(input: CorrectionInput, extractDir?: strin
   const newValue = parseMaybeNumber(input.newValue);
   const correctedRow = { ...row, [input.fieldName]: newValue };
 
-  // Load plan
   const run = await prisma.migrationRun.findUnique({ where: { id: rejection.migrationRunId } });
-  let plan: MigrationPlan | null = null;
-  if (run?.mappingJson) {
-    plan = JSON.parse(run.mappingJson) as MigrationPlan;
-  } else if (extractDir) {
-    plan = readPlan(path.join(path.resolve(extractDir), "mapping.yml"));
-  }
-  if (!plan) {
-    return { ok: false, rejectionId: input.rejectionId, status: "rejeitada", message: "Plano de mapeamento não encontrado para a execução." };
-  }
+  const plan = run ? await loadPlanForRun(run, extractDir) : null;
+  if (!plan) return { ok: false, rejectionId: input.rejectionId, status: "rejeitada", message: "Plano de mapeamento não encontrado para a execução." };
 
   const tableMap = plan.tables.find((t) => t.sourceTable === rejection.sourceTable);
-  if (!tableMap) {
-    return { ok: false, rejectionId: input.rejectionId, status: "rejeitada", message: `Tabela ${rejection.sourceTable} não encontrada no plano.` };
-  }
+  if (!tableMap) return { ok: false, rejectionId: input.rejectionId, status: "rejeitada", message: `Tabela ${rejection.sourceTable} não encontrada no plano.` };
 
-  // Build context from current DB/source keys
   const context = await buildContextFromDb(plan);
-
-  // For unique check, exclude the current row's old value (it's the one being corrected)
-  // We validate this single row
   const columnOrder = Object.keys(row);
   const result = validateTable([correctedRow], tableMap, context, columnOrder);
 
-  if (result.rejected.length > 0) {
-    const first = result.rejected[0];
+  const blockingAlert = result.alerts.find((a) => a.columnName === input.fieldName);
+  if (result.rejected.length > 0 || blockingAlert) {
+    const reason = result.rejected[0]?.reason ?? blockingAlert?.message ?? "Valor inválido.";
     const correction = await prisma.correction.create({
       data: {
         rejectionId: rejection.id,
@@ -81,7 +120,7 @@ export async function applyCorrection(input: CorrectionInput, extractDir?: strin
         reason: input.reason,
         actor: input.actor,
         result: "rejeitada",
-        resultDetail: first.reason,
+        resultDetail: reason,
       },
     });
     await prisma.auditEvent.create({
@@ -93,15 +132,13 @@ export async function applyCorrection(input: CorrectionInput, extractDir?: strin
         entityId: String(rejection.id),
         beforeJson: JSON.stringify({ [input.fieldName]: oldValue }),
         afterJson: JSON.stringify({ [input.fieldName]: newValue }),
-        detail: `Correção rejeitada: ${first.reason}. Motivo: ${input.reason}`,
+        detail: `Correção rejeitada: ${reason}. Motivo: ${input.reason}`,
       },
     });
-    return { ok: false, rejectionId: rejection.id, status: "rejeitada", message: `Correção rejeitada: ${first.reason}`, correctionId: correction.id };
+    return { ok: false, rejectionId: rejection.id, status: "rejeitada", message: `Correção rejeitada: ${reason}`, correctionId: correction.id };
   }
 
   const accepted = result.accepted[0];
-
-  // Verificação extra de unicidade contra banco (linhas já carregadas)
   const uniqueConflict = await findUniqueConflict(tableMap.sourceTable, accepted.data, rejection.sourcePk);
   if (uniqueConflict) {
     const correction = await prisma.correction.create({
@@ -132,7 +169,6 @@ export async function applyCorrection(input: CorrectionInput, extractDir?: strin
     return { ok: false, rejectionId: rejection.id, status: "rejeitada", message: `Correção rejeitada: ${uniqueConflict}`, correctionId: correction.id };
   }
 
-  // upsert corrected row
   await upsertCorrectedRow(rejection.migrationRunId, tableMap.sourceTable, accepted.data, accepted.rowHash);
 
   const correction = await prisma.correction.create({
@@ -149,12 +185,8 @@ export async function applyCorrection(input: CorrectionInput, extractDir?: strin
     },
   });
 
-  await prisma.rejection.update({
-    where: { id: rejection.id },
-    data: { status: "corrigida" },
-  });
+  await prisma.rejection.update({ where: { id: rejection.id }, data: { status: "corrigida" } });
 
-  // Update table result counters
   const tr = await prisma.tableResult.findUnique({
     where: { migrationRunId_tableName: { migrationRunId: rejection.migrationRunId, tableName: tableMap.targetTable } },
   });
@@ -181,48 +213,130 @@ export async function applyCorrection(input: CorrectionInput, extractDir?: strin
   return { ok: true, rejectionId: rejection.id, status: "corrigida", message: "Correção aplicada e linha carregada.", correctionId: correction.id };
 }
 
-async function buildContextFromDb(plan: MigrationPlan): Promise<{ sourceKeys: Record<string, Set<string>> }> {
+export async function applyAlertCorrection(input: AlertCorrectionInput, extractDir?: string): Promise<CorrectionResult> {
   const prisma = getPrisma();
-  const sourceKeys: Record<string, Set<string>> = {};
-  for (const t of plan.tables) {
-    const set = new Set<string>();
-    switch (t.sourceTable) {
-      case "Fornecedores": {
-        const rows = await prisma.fornecedor.findMany({ select: { idOrigem: true } });
-        for (const r of rows) set.add(String(r.idOrigem));
-        // also include source keys from rejections/original? we need the full source set.
-        break;
-      }
-      case "Produtos": {
-        const rows = await prisma.produto.findMany({ select: { idOrigem: true } });
-        for (const r of rows) set.add(String(r.idOrigem));
-        break;
-      }
-      case "Clientes": {
-        const rows = await prisma.cliente.findMany({ select: { idOrigem: true } });
-        for (const r of rows) set.add(String(r.idOrigem));
-        break;
-      }
-      case "Vendas": {
-        const rows = await prisma.venda.findMany({ select: { idOrigem: true } });
-        for (const r of rows) set.add(String(r.idOrigem));
-        break;
-      }
-      case "ItensVenda": {
-        const rows = await prisma.itemVenda.findMany({ select: { idOrigem: true } });
-        for (const r of rows) set.add(String(r.idOrigem));
-        break;
-      }
-    }
-    sourceKeys[t.sourceTable] = set;
+  const alert = await prisma.alert.findUnique({ where: { id: input.alertId } });
+  if (!alert) return { ok: false, alertId: input.alertId, status: "rejeitada", message: "Alerta não encontrado." };
+  if (alert.status === "resolvido") {
+    return { ok: false, alertId: input.alertId, status: "rejeitada", message: "Alerta já foi resolvido." };
   }
 
-  // Important: FK checks in validation use source keys. The DB has only accepted rows.
-  // But for correction we need to allow referencing existing loaded rows too. DB set is right.
-  // For unique checks, DB set is also right (it contains loaded values).
-  // Also include rejected-but-original values? No - rejected rows weren't loaded.
-  // But we must also consider that the corrected row itself might be the "duplicate" of an already loaded one.
-  return { sourceKeys };
+  const row = JSON.parse(alert.rowJson) as Record<string, unknown>;
+  const oldValue = row[input.fieldName] ?? null;
+  const newValue = parseMaybeNumber(input.newValue);
+  const correctedRow = { ...row, [input.fieldName]: newValue };
+
+  const run = await prisma.migrationRun.findUnique({ where: { id: alert.migrationRunId } });
+  const plan = run ? await loadPlanForRun(run, extractDir) : null;
+  if (!plan) return { ok: false, alertId: input.alertId, status: "rejeitada", message: "Plano de mapeamento não encontrado para a execução." };
+
+  const tableMap = plan.tables.find((t) => t.sourceTable === alert.sourceTable);
+  if (!tableMap) return { ok: false, alertId: input.alertId, status: "rejeitada", message: `Tabela ${alert.sourceTable} não encontrada no plano.` };
+
+  const context = await buildContextFromDb(plan);
+  const columnOrder = Object.keys(row);
+  const result = validateTable([correctedRow], tableMap, context, columnOrder);
+
+  const blockingAlert = result.alerts.find((a) => a.columnName === input.fieldName);
+  if (result.rejected.length > 0 || blockingAlert) {
+    const reason = result.rejected[0]?.reason ?? blockingAlert?.message ?? "Valor inválido.";
+    const correction = await prisma.alertCorrection.create({
+      data: {
+        alertId: alert.id,
+        migrationRunId: alert.migrationRunId,
+        fieldName: input.fieldName,
+        oldValue: oldValue === null ? null : String(oldValue),
+        newValue: input.newValue,
+        reason: input.reason,
+        actor: input.actor,
+        result: "rejeitada",
+        resultDetail: reason,
+      },
+    });
+    await prisma.auditEvent.create({
+      data: {
+        migrationRunId: alert.migrationRunId,
+        actor: input.actor,
+        action: "CORRECAO_ALERTA_REJEITADA",
+        entityType: "alert",
+        entityId: String(alert.id),
+        beforeJson: JSON.stringify({ [input.fieldName]: oldValue }),
+        afterJson: JSON.stringify({ [input.fieldName]: newValue }),
+        detail: `Correção de alerta rejeitada: ${reason}. Motivo: ${input.reason}`,
+      },
+    });
+    return { ok: false, alertId: alert.id, status: "rejeitada", message: `Correção rejeitada: ${reason}`, correctionId: correction.id };
+  }
+
+  const accepted = result.accepted[0];
+  if (!accepted) {
+    return { ok: false, alertId: alert.id, status: "rejeitada", message: "Correção rejeitada: linha inválida." };
+  }
+
+  const uniqueConflict = await findUniqueConflict(tableMap.sourceTable, accepted.data, alert.sourcePk);
+  if (uniqueConflict) {
+    const correction = await prisma.alertCorrection.create({
+      data: {
+        alertId: alert.id,
+        migrationRunId: alert.migrationRunId,
+        fieldName: input.fieldName,
+        oldValue: oldValue === null ? null : String(oldValue),
+        newValue: input.newValue,
+        reason: input.reason,
+        actor: input.actor,
+        result: "rejeitada",
+        resultDetail: uniqueConflict,
+      },
+    });
+    await prisma.auditEvent.create({
+      data: {
+        migrationRunId: alert.migrationRunId,
+        actor: input.actor,
+        action: "CORRECAO_ALERTA_REJEITADA",
+        entityType: "alert",
+        entityId: String(alert.id),
+        beforeJson: JSON.stringify({ [input.fieldName]: oldValue }),
+        afterJson: JSON.stringify({ [input.fieldName]: newValue }),
+        detail: `Correção de alerta rejeitada: ${uniqueConflict}. Motivo: ${input.reason}`,
+      },
+    });
+    return { ok: false, alertId: alert.id, status: "rejeitada", message: `Correção rejeitada: ${uniqueConflict}`, correctionId: correction.id };
+  }
+
+  await upsertCorrectedRow(alert.migrationRunId, tableMap.sourceTable, accepted.data, accepted.rowHash);
+
+  const correction = await prisma.alertCorrection.create({
+    data: {
+      alertId: alert.id,
+      migrationRunId: alert.migrationRunId,
+      fieldName: input.fieldName,
+      oldValue: oldValue === null ? null : String(oldValue),
+      newValue: input.newValue,
+      reason: input.reason,
+      actor: input.actor,
+      result: "aplicada",
+      resultDetail: "Alerta resolvido e linha atualizada.",
+    },
+  });
+
+  await prisma.alert.update({ where: { id: alert.id }, data: { status: "resolvido" } });
+
+  // Recalcula alerta aberto/total não é necessário aqui; contagens derivam do banco.
+
+  await prisma.auditEvent.create({
+    data: {
+      migrationRunId: alert.migrationRunId,
+      actor: input.actor,
+      action: "CORRECAO_ALERTA_APLICADA",
+      entityType: "alert",
+      entityId: String(alert.id),
+      beforeJson: JSON.stringify({ [input.fieldName]: oldValue }),
+      afterJson: JSON.stringify({ [input.fieldName]: newValue }),
+      detail: `Correção de alerta aplicada em ${alert.sourceTable}.${input.fieldName}. Motivo: ${input.reason}`,
+    },
+  });
+
+  return { ok: true, alertId: alert.id, status: "corrigida", message: "Correção aplicada e alerta resolvido.", correctionId: correction.id };
 }
 
 async function upsertCorrectedRow(runId: string, sourceTable: string, d: Record<string, unknown>, rowHash: string): Promise<void> {
@@ -281,7 +395,7 @@ async function findUniqueConflict(sourceTable: string, data: Record<string, unkn
     case "Fornecedores": {
       const cnpj = String(data.cnpj ?? "");
       const other = await prisma.fornecedor.findFirst({ where: { cnpj, NOT: { idOrigem } } });
-      if (other) return `CNPJ já existe no cadastro: ${cnpj} (idOrigem ${other.idOrigem})`;
+      if (other) return `CNPJ já existe no cadastro: ${cnpj} (idorigem ${other.idOrigem})`;
       return null;
     }
     default:

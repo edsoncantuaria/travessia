@@ -157,6 +157,46 @@ export class ApiController {
     return result;
   }
 
+  @Get("migrations/:id/alerts")
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: "Alertas de qualidade da migração" })
+  async getAlerts(
+    @Param("id") id: string,
+    @Query("tableName") tableName?: string,
+    @Query("status") status?: string,
+    @Query("code") code?: string,
+    @Query("q") q?: string,
+    @Query("page") page?: string,
+    @Query("pageSize") pageSize?: string,
+  ) {
+    const p = parseIntOr(page, 1);
+    const ps = Math.min(parseIntOr(pageSize, 20), 100);
+    return this.svc.getAlerts(id, { tableName, status, code, q, page: p, pageSize: ps });
+  }
+
+  @Post("migrations/:id/alerts/:alertId/correct")
+  @UseGuards(AuthGuard)
+  @Roles("admin")
+  @ApiOperation({ summary: "Corrige um alerta e reprocessa" })
+  async correctAlert(
+    @Param("id") _id: string,
+    @Param("alertId") alertId: string,
+    @Body() body: { fieldName?: string; newValue?: string; reason?: string },
+    @Req() req: RequestWithUser,
+  ) {
+    if (!body.fieldName || body.newValue === undefined || !body.reason) {
+      throw new BadRequestException("fieldName, newValue e reason são obrigatórios");
+    }
+    const result = await this.svc.correctAlert({
+      alertId: Number(alertId),
+      fieldName: body.fieldName,
+      newValue: String(body.newValue),
+      reason: body.reason,
+      actor: req.user?.email ?? "api",
+    });
+    return result;
+  }
+
   @Get("migrations/:id/audit")
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: "Trilha de auditoria (somente leitura)" })

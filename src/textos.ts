@@ -9,6 +9,7 @@ export const textos = {
     migracoes: "Migrações",
     tabelas: "Tabelas",
     rejeicoes: "Rejeições",
+    alertas: "Alertas",
     auditoria: "Auditoria",
     sair: "Sair",
     entrar: "Entrar",
@@ -32,7 +33,8 @@ export const textos = {
     lidas: "Lidas",
     gravadas: "Gravadas",
     rejeitadas: "Rejeitadas",
-    status: "Status",
+    alertas: "Alertas",
+    status: "Situação",
     antesDepois: "Antes e depois",
     tabelaRolagem: "Tabela com rolagem horizontal",
     conferencias: "Conferências",
@@ -43,6 +45,7 @@ export const textos = {
     exportarCsv: "Exportar CSV",
     nenhumaMigracao: "Nenhuma migração encontrada. Execute a carga pela CLI ou pela API.",
     nenhumaRejeicao: "Nenhuma rejeição pendente.",
+    nenhumAlerta: "Nenhum alerta de qualidade.",
     nenhumaAuditoria: "Nenhum evento de auditoria registrado.",
     detalheTabela: "Detalhe da tabela",
     busca: "Busca",
@@ -50,9 +53,10 @@ export const textos = {
     anterior: "Anterior",
     proxima: "Próxima",
     verRejeicoes: "Ver rejeições",
+    verAlertas: "Ver alertas",
     verAuditoria: "Ver auditoria",
     executarVerificacao: "Executar verificação",
-    hashOrigem: "Hash de origem",
+    hashOrigem: "Resumo de origem",
     totalLinhas: "Total de linhas",
     execucao: "Execução",
     quando: "Quando",
@@ -66,9 +70,11 @@ export const textos = {
     valorOriginal: "Valor original",
     coluna: "Coluna",
     regra: "Regra",
-    linha: "Linha",
+    linhaArquivo: "Linha no arquivo",
+    pkOrigem: "Chave de origem",
     estado: "Estado",
     corrigirRejeicao: "Corrigir rejeição",
+    corrigirAlerta: "Corrigir alerta",
     campo: "Campo",
     novoValor: "Novo valor",
     motivoCorrecao: "Motivo da correção",
@@ -80,17 +86,34 @@ export const textos = {
     divergente: "DIVERGENTE",
     pendente: "PENDENTE",
     corrigida: "CORRIGIDA",
-    ok: "OK",
-    parcial: "PARCIAL",
-    erro: "ERRO",
+    aberto: "ABERTO",
+    resolvido: "RESOLVIDO",
+    ok: "CONFERIDO",
+    parcial: "PENDENTE",
+    erro: "DIVERGENTE",
     pontes: "Pontes por tabela",
     trilhaAuditoria: "Trilha de auditoria",
     rejeicoes: "Rejeições",
+    alertasQualidade: "Alertas de qualidade",
     total: "Total",
     diferenca: "Diferença",
     origemCol: "Origem (Access)",
     destinoCol: "Destino (sistema)",
     voltar: "Voltar",
+    alertasAbertos: "alertas abertos",
+    alertasLabel: "alertas",
+    linhasNaOrigem: "linhas na origem",
+    linhasNoDestino: "linhas no destino",
+    linhasRejeitadas: "linhas rejeitadas",
+    divergenciasOrigem: "divergências da origem",
+    detectadasNaConferencia: "detectadas na conferência",
+    execucaoN: "Execução nº",
+    concluida: "Concluída",
+    emAndamento: "Em andamento",
+    falhou: "Falhou",
+    arquivo: "Arquivo",
+    linhasLidas: "Linhas lidas",
+    linhasGravadas: "Linhas gravadas",
   },
   erros: {
     naoEncontrado: "Página não encontrada.",
@@ -102,3 +125,19 @@ export const textos = {
     voltarPainel: "Voltar ao painel",
   },
 } as const;
+
+export function rotuloStatus(status: string): string {
+  switch (status) {
+    case "completed": return textos.painel.concluida;
+    case "running": return textos.painel.emAndamento;
+    case "failed": return textos.painel.falhou;
+    case "ok": return textos.painel.conferido;
+    case "partial": return textos.painel.pendente;
+    case "error": return textos.painel.divergente;
+    case "pendente": return textos.painel.pendente;
+    case "corrigida": return textos.painel.corrigida;
+    case "aberto": return textos.painel.aberto;
+    case "resolvido": return textos.painel.resolvido;
+    default: return status;
+  }
+}

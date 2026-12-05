@@ -107,6 +107,7 @@ model MigrationRun {
 
   tableResults TableResult[]
   rejections   Rejection[]
+  alerts       Alert[]
   auditEvents  AuditEvent[]
   divergences  Divergence[]
   fornecedores Fornecedor[]
@@ -153,6 +154,26 @@ model Rejection {
   corrections  Correction[]
 }
 
+model Alert {
+  id             Int      @id @default(autoincrement())
+  migrationRunId String
+  tableName      String
+  sourceTable    String
+  rowIndex       Int
+  sourcePk       String?
+  columnName     String?
+  code           String
+  message        String
+  rawValue       String?
+  severity       String   @default("aviso") // aviso | info
+  rowJson        String
+  status         String   @default("aberto") // aberto | resolvido
+  createdAt      DateTime @default(now())
+
+  migrationRun MigrationRun @relation(fields: [migrationRunId], references: [id])
+  corrections  AlertCorrection[]
+}
+
 model Correction {
   id           Int      @id @default(autoincrement())
   rejectionId  Int
@@ -167,6 +188,22 @@ model Correction {
   resultDetail String?
 
   rejection    Rejection @relation(fields: [rejectionId], references: [id])
+}
+
+model AlertCorrection {
+  id           Int      @id @default(autoincrement())
+  alertId      Int
+  migrationRunId String
+  fieldName    String
+  oldValue     String?
+  newValue     String?
+  reason       String
+  actor        String
+  createdAt    DateTime @default(now())
+  result       String   // aplicada | rejeitada
+  resultDetail String?
+
+  alert        Alert @relation(fields: [alertId], references: [id])
 }
 
 model AuditEvent {
