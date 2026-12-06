@@ -35,6 +35,24 @@ npm run dev        # http://localhost:3070
 
 Expected output on the fixture: 1291 rows read, 1290 loaded, 1 rejected (a sale item pointing at a product that does not exist), 8 quality alerts.
 
+## Run as a demo (Docker)
+
+Production image, port 3000, SQLite in a volume at `/data`:
+
+```sh
+docker build -t edsondev-demo-travessia .
+docker run -d --name edsondev-demo-travessia -p 3000:3000 \
+  -e TRUST_PROXY=1 -e DEMO_RESET_HOURS=6 -m 192m -v travessia_data:/data edsondev-demo-travessia
+```
+
+On the first boot the entrypoint generates a random session secret persisted in the volume
+(`/data/session_secret.txt`, never committed), creates the SQLite schema (SQL generated at build time with
+`prisma migrate diff`) and loads the repository fixture `fixtures/mercearia-horizonte.accdb` through the same CLI
+path (`extract` + `load`). Every `DEMO_RESET_HOURS` hours (default 6; `0` disables it) the server stops, the database
+is rebuilt from the fixture and the server starts again; the container stays up. Demo users are the fixed ones in
+`src/auth/auth.service.ts`. `TRUST_PROXY=1` makes the login rate limit use the client IP behind a reverse proxy.
+Health check: `GET /health`.
+
 ## What it validates
 
 - Real load: read = loaded + rejected for every table, and the landing numbers match a real load (`tests/landing-numbers.test.ts`).

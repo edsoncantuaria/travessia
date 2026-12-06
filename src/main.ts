@@ -10,10 +10,26 @@ import type { NextFunction, Request, Response } from "express";
 import { AppModule } from "./app.module.js";
 import { ensureDatabaseUrl } from "./migration/env.js";
 import { HttpExceptionFilter } from "./http-exception.filter.js";
+import { getPrisma } from "./migration/db.js";
 
 async function bootstrap(): Promise<void> {
   ensureDatabaseUrl();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Atrás de proxy reverso (TRUST_PROXY=1), req.ip vem do X-Forwarded-For, pulando os
+  // saltos de rede privada; sem isso o limite de login seria um só para todos os visitantes.
+  if (process.env.TRUST_PROXY === "1") {
+    app.set("trust proxy", "loopback, linklocal, uniquelocal");
+  }
+
+  // Health check com consulta ao banco, antes das rotas do Nest (o painel tem rota curinga).
+  app.use("/health", (req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    getPrisma()
+      .$queryRawUnsafe("SELECT 1")
+      .then(() => res.json({ status: "ok", db: "ok" }))
+      .catch(() => res.status(503).json({ status: "error", db: "unavailable" }));
+  });
 
   app.use(cookieParser(process.env.SESSION_SECRET ?? "travessia-demo-secret"));
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidUnknownValues: false }));
